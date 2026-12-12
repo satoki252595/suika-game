@@ -183,10 +183,12 @@ function startGame(): void {
       resultCombo.textContent = String(r.maxCombo);
       resultFruitName.textContent = FRUIT_NAMES[r.maxStage];
       newRecord.hidden = !isRecord;
-      renderFruitPreview(resultFruit, r.maxStage);
       setBestDisplay(finalBest);
       bestCard.classList.toggle('new-record', isRecord);
+      // Render after the overlay is visible so the preview canvas has
+      // a real clientWidth and stays crisp at high DPI.
       overlay.hidden = false;
+      requestAnimationFrame(() => renderFruitPreview(resultFruit, r.maxStage));
     },
   });
   game.start();

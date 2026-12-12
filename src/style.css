@@ -409,7 +409,7 @@ body {
 }
 
 .chart-name {
-  font-size: 0.68rem;
+  font-size: 0.72rem;
   font-weight: bold;
   color: var(--brown);
   white-space: nowrap;
@@ -469,6 +469,9 @@ body {
   width: min(320px, 100%);
   border: 2px solid var(--line);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.25);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
 }
 
 .result-card h2 {
@@ -513,6 +516,8 @@ body {
 #result-fruit {
   width: 96px;
   height: 96px;
+  display: block;
+  margin: 8px auto 12px;
 }
 
 /* ---------- Desktop 3-column breakpoint ---------- */
@@ -531,9 +536,17 @@ body {
     min-width: 0;
   }
   .panel-right {
-    width: 232px;
+    width: 272px;
     flex: 0 0 auto;
     min-height: 0;
+  }
+  .board-wrap {
+    width: fit-content;
+    margin-inline: auto;
+  }
+  #game-canvas {
+    height: 100%;
+    width: auto;
   }
 }
 
