@@ -12,6 +12,9 @@ dist
 dist-ssr
 *.local
 
+# Verification screenshots (generated, kept outside the repo)
+screenshots/
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

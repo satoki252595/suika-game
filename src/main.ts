@@ -6,7 +6,7 @@ import {
   verifyCredentials,
 } from './auth';
 import { Game, WORLD_W } from './game';
-import { FRUIT_NAMES } from './game-logic';
+import { FRUIT_NAMES, isNewRecord, nextInputType } from './game-logic';
 import { renderFruitPreview } from './fruits';
 import { SoundEngine } from './sound';
 
@@ -19,12 +19,16 @@ const loginId = document.getElementById('login-id') as HTMLInputElement;
 const loginPw = document.getElementById(
   'login-password',
 ) as HTMLInputElement;
+const pwToggle = document.getElementById('pw-toggle') as HTMLButtonElement;
 const loginError = document.getElementById('login-error')!;
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
 const scoreEl = document.getElementById('score')!;
 const bestEl = document.getElementById('best')!;
+const bestCard = document.getElementById('best-card')!;
 const nextCanvas = document.getElementById('next-canvas') as HTMLCanvasElement;
+const nextName = document.getElementById('next-name')!;
 const muteBtn = document.getElementById('mute-btn') as HTMLButtonElement;
+const restartBtn = document.getElementById('restart-btn') as HTMLButtonElement;
 const logoutBtn = document.getElementById('logout-btn') as HTMLButtonElement;
 const chartRow = document.getElementById('chart-row')!;
 const overlay = document.getElementById('result-overlay')!;
@@ -36,9 +40,24 @@ const resultFruit = document.getElementById('result-fruit') as HTMLCanvasElement
 const newRecord = document.getElementById('new-record')!;
 const retryBtn = document.getElementById('retry-btn') as HTMLButtonElement;
 
+const mScoreEl = document.getElementById('m-score')!;
+const mBestEl = document.getElementById('m-best')!;
+const mNextCanvas = document.getElementById(
+  'm-next-canvas',
+) as HTMLCanvasElement;
+const mMuteBtn = document.getElementById('m-mute-btn') as HTMLButtonElement;
+const mRestartBtn = document.getElementById(
+  'm-restart-btn',
+) as HTMLButtonElement;
+const mLogoutBtn = document.getElementById(
+  'm-logout-btn',
+) as HTMLButtonElement;
+const mChartRow = document.getElementById('m-chart-row')!;
+
 const sound = new SoundEngine();
 let game: Game | null = null;
 let dragging = false;
+let sessionBest = 0;
 
 function readBest(): number {
   try {
@@ -48,72 +67,125 @@ function readBest(): number {
   }
 }
 
-function buildChart(): void {
-  chartRow.innerHTML = '';
+function writeBest(v: number): void {
+  try {
+    localStorage.setItem(BEST_KEY, String(v));
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+function setBestDisplay(v: number): void {
+  bestEl.textContent = String(v);
+  mBestEl.textContent = String(v);
+}
+
+function buildChartInto(row: HTMLElement, withName: boolean): void {
+  row.innerHTML = '';
   for (let i = 0; i < FRUIT_NAMES.length; i++) {
     const li = document.createElement('li');
     li.dataset.stage = String(i);
-    if (i < FRUIT_NAMES.length - 1) li.classList.add('next');
+    if (!withName && i < FRUIT_NAMES.length - 1) li.classList.add('next');
     const c = document.createElement('canvas');
-    c.width = 40;
-    c.height = 40;
+    c.width = 38;
+    c.height = 38;
     c.title = FRUIT_NAMES[i];
     li.appendChild(c);
-    chartRow.appendChild(li);
-    // Draw after layout so clientWidth is known.
+    if (withName) {
+      const name = document.createElement('span');
+      name.className = 'chart-name';
+      name.textContent = FRUIT_NAMES[i];
+      li.appendChild(name);
+    }
+    row.appendChild(li);
     requestAnimationFrame(() => renderFruitPreview(c, i));
   }
 }
 
 function highlightChart(maxStage: number): void {
-  chartRow.querySelectorAll('li').forEach((li) => {
-    const s = Number((li as HTMLElement).dataset.stage);
-    li.classList.toggle('reached', s <= maxStage);
-  });
+  for (const row of [chartRow, mChartRow]) {
+    row.querySelectorAll('li').forEach((li) => {
+      const s = Number((li as HTMLElement).dataset.stage);
+      li.classList.toggle('reached', s <= maxStage);
+    });
+  }
 }
 
 function refreshNext(): void {
-  if (game) renderFruitPreview(nextCanvas, game.nextStage);
+  if (!game) return;
+  renderFruitPreview(nextCanvas, game.nextStage);
+  renderFruitPreview(mNextCanvas, game.nextStage);
+  nextName.textContent = FRUIT_NAMES[game.nextStage];
 }
 
 function updateMuteLabel(): void {
-  muteBtn.textContent = sound.muted ? '音 OFF' : '音 ON';
+  const label = sound.muted ? '音 OFF' : '音 ON';
+  muteBtn.textContent = label;
+  mMuteBtn.textContent = label;
+}
+
+function applyScore(s: number): void {
+  scoreEl.textContent = String(s);
+  mScoreEl.textContent = String(s);
+  // Live best: beat the stored best the moment the score passes it.
+  if (isNewRecord(s, sessionBest)) {
+    sessionBest = s;
+    writeBest(s);
+    setBestDisplay(s);
+    bestCard.classList.add('new-record');
+  }
+}
+
+function restartRun(): void {
+  if (!game) return;
+  overlay.hidden = true;
+  game.reset();
+  sessionBest = readBest();
+  bestCard.classList.remove('new-record');
+  scoreEl.textContent = '0';
+  mScoreEl.textContent = '0';
+  setBestDisplay(sessionBest);
+  highlightChart(0);
+  refreshNext();
 }
 
 function startGame(): void {
   loginScreen.hidden = true;
   gameScreen.hidden = false;
-  buildChart();
-  bestEl.textContent = String(readBest());
+  buildChartInto(chartRow, true);
+  buildChartInto(mChartRow, false);
+  // Watermelon emblem for the left panel.
+  renderFruitPreview(
+    document.getElementById('emblem-canvas') as HTMLCanvasElement,
+    10,
+  );
+  sessionBest = readBest();
+  setBestDisplay(sessionBest);
+  bestCard.classList.remove('new-record');
   scoreEl.textContent = '0';
+  mScoreEl.textContent = '0';
   if (game) game.stop();
   game = new Game(canvas, sound, {
-    onScore: (s) => {
-      scoreEl.textContent = String(s);
-    },
-    onMaxStage: (s) => {
-      highlightChart(s);
-    },
+    onScore: applyScore,
+    onMaxStage: highlightChart,
     onDrop: () => {
       sound.drop();
       refreshNext();
     },
     onGameOver: (r) => {
-      const best = readBest();
-      const isRecord = r.score > best;
+      const best = sessionBest;
+      const isRecord = isNewRecord(r.score, best);
       const finalBest = Math.max(best, r.score);
-      try {
-        localStorage.setItem(BEST_KEY, String(finalBest));
-      } catch {
-        /* ignore */
-      }
+      sessionBest = finalBest;
+      writeBest(finalBest);
       resultScore.textContent = String(r.score);
       resultBest.textContent = String(finalBest);
       resultCombo.textContent = String(r.maxCombo);
       resultFruitName.textContent = FRUIT_NAMES[r.maxStage];
-      newRecord.hidden = !isRecord || r.score === 0;
+      newRecord.hidden = !isRecord;
       renderFruitPreview(resultFruit, r.maxStage);
-      bestEl.textContent = String(finalBest);
+      setBestDisplay(finalBest);
+      bestCard.classList.toggle('new-record', isRecord);
       overlay.hidden = false;
     },
   });
@@ -131,6 +203,8 @@ function backToLogin(): void {
   loginScreen.hidden = false;
   loginError.hidden = true;
   loginPw.value = '';
+  loginPw.type = 'password';
+  pwToggle.textContent = '表示';
   loginId.focus();
 }
 
@@ -153,7 +227,18 @@ loginForm.addEventListener('submit', async (e) => {
   }
 });
 
+pwToggle.addEventListener('click', () => {
+  sound.unlock();
+  loginPw.type = nextInputType(loginPw.type);
+  pwToggle.textContent = loginPw.type === 'password' ? '表示' : '非表示';
+  loginPw.focus();
+});
+
 logoutBtn.addEventListener('click', () => {
+  sound.click();
+  backToLogin();
+});
+mLogoutBtn.addEventListener('click', () => {
   sound.click();
   backToLogin();
 });
@@ -163,16 +248,24 @@ muteBtn.addEventListener('click', () => {
   sound.toggleMute();
   updateMuteLabel();
 });
+mMuteBtn.addEventListener('click', () => {
+  sound.unlock();
+  sound.toggleMute();
+  updateMuteLabel();
+});
+
+restartBtn.addEventListener('click', () => {
+  sound.click();
+  restartRun();
+});
+mRestartBtn.addEventListener('click', () => {
+  sound.click();
+  restartRun();
+});
 
 retryBtn.addEventListener('click', () => {
   sound.click();
-  overlay.hidden = true;
-  if (game) {
-    game.reset();
-    scoreEl.textContent = '0';
-  }
-  highlightChart(0);
-  refreshNext();
+  restartRun();
 });
 
 // ---- Pointer input: move to aim, release or click to drop ----
@@ -229,6 +322,21 @@ window.addEventListener('resize', () => {
 
 // First-gesture unlock for AudioContext.
 window.addEventListener('pointerdown', () => sound.unlock(), { once: true });
+
+// Login decorations: floating fruits + card emblems.
+(function decorateLogin(): void {
+  const layers = document.querySelectorAll('.float-fruit');
+  const stages = [0, 2, 5, 7, 9, 10];
+  layers.forEach((c, i) => renderFruitPreview(c as HTMLCanvasElement, stages[i % stages.length]));
+  const emblems = document.querySelectorAll('#login-emblem canvas');
+  [0, 7, 10].forEach((s, i) =>
+    renderFruitPreview(emblems[i] as HTMLCanvasElement, s),
+  );
+})();
+
+// Test hook for automated browser verification (read-only handle).
+(window as unknown as { __suika: () => { game: Game | null } }).__suika =
+  () => ({ game });
 
 updateMuteLabel();
 if (isAuthenticated()) {

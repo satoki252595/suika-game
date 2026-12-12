@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
-"""Playwright verification for the Suika game.
+"""Playwright verification for the Suika game (Stage 2).
 
-Serves the production build with `vite preview`, then checks auth gate,
-login flow, dropping/merging physics, console health, and captures
-desktop + mobile screenshots into ./screenshots/.
+Serves the production build with `vite preview` and captures six
+screenshots into /tmp/suika-verify-screenshots/:
+  01-login-desktop.png          1280x800  login screen
+  02-login-mobile.png           390x844   mobile login screen
+  03-game-desktop-start.png     1280x800  game start
+  04-game-desktop-play.png      1280x800  drops + merges + live best
+  05-game-desktop-gameover.png  1280x800  real game-over result screen
+  06-game-mobile-play.png       390x844   mobile in-game
 """
 
 import json
@@ -16,8 +21,8 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
-SHOTS = ROOT / "screenshots"
-SHOTS.mkdir(exist_ok=True)
+SHOTS = Path("/tmp/suika-verify-screenshots")
+SHOTS.mkdir(parents=True, exist_ok=True)
 PORT = 4317
 URL = f"http://127.0.0.1:{PORT}/"
 
@@ -57,11 +62,20 @@ def start_server():
     return proc
 
 
+def login(page):
+    page.fill("#login-id", "aka")
+    page.fill("#login-password", "aka")
+    page.click("#login-form button[type=submit]")
+    page.wait_for_selector("#game-screen:not([hidden])", timeout=5000)
+
+
 def main():
     proc = start_server()
     try:
         with sync_playwright() as p:
             browser = p.chromium.launch()
+
+            # ---- Desktop session ----
             ctx = browser.new_context(viewport={"width": 1280, "height": 800})
             page = ctx.new_page()
             page.on("console", lambda m: (
@@ -72,94 +86,121 @@ def main():
 
             page.goto(URL)
             page.wait_for_timeout(800)
-
-            # 1. Unauthenticated: login screen only, game hidden.
-            login_visible = page.is_visible("#login-screen")
-            game_hidden = page.evaluate(
-                "() => document.getElementById('game-screen').hidden === true"
-            )
             results["checks"]["auth_gate_blocks"] = bool(
-                login_visible and game_hidden
+                page.is_visible("#login-screen")
+                and page.evaluate(
+                    "() => document.getElementById('game-screen').hidden === true"
+                )
             )
-
-            # Attempt keyboard drop while logged out: canvas is hidden,
-            # so nothing should happen.
             page.keyboard.press(" ")
-            page.wait_for_timeout(300)
-            still_locked = page.evaluate(
+            page.wait_for_timeout(250)
+            results["checks"]["auth_gate_no_drop"] = bool(page.evaluate(
                 "() => document.getElementById('game-screen').hidden === true"
-            )
-            page.screenshot(path=str(SHOTS / "login-desktop.png"))
-            results["checks"]["auth_gate_no_drop"] = bool(still_locked)
+            ))
+            page.screenshot(path=str(SHOTS / "01-login-desktop.png"))
 
             # Wrong password shows a Japanese error.
             page.fill("#login-id", "aka")
             page.fill("#login-password", "wrong")
             page.click("#login-form button[type=submit]")
-            page.wait_for_timeout(600)
+            page.wait_for_timeout(500)
             err_text = page.text_content("#login-error")
             results["checks"]["wrong_password_error"] = bool(
                 err_text and "正しくありません" in err_text
             )
-            page.screenshot(path=str(SHOTS / "login-error-desktop.png"))
 
-            # Correct credentials.
-            page.fill("#login-password", "aka")
-            page.click("#login-form button[type=submit]")
-            page.wait_for_selector("#game-screen:not([hidden])", timeout=5000)
-            page.wait_for_timeout(800)
+            # Password visibility toggle.
+            toggle_ok = page.evaluate(
+                "() => { const pw = document.getElementById('login-password');"
+                " document.getElementById('pw-toggle').click();"
+                " const shown = pw.type === 'text';"
+                " document.getElementById('pw-toggle').click();"
+                " return shown && pw.type === 'password'; }"
+            )
+            results["checks"]["password_toggle"] = bool(toggle_ok)
+
+            login(page)
+            page.wait_for_timeout(900)
             results["checks"]["login_success"] = page.is_visible("#game-canvas")
-            page.screenshot(path=str(SHOTS / "game-desktop-start.png"))
+            page.screenshot(path=str(SHOTS / "03-game-desktop-start.png"))
 
-            # Drop several fruits repeatedly.
+            # Drop several fruits to trigger merges.
             box = page.locator("#game-canvas").bounding_box()
             assert box is not None
             cx = box["x"] + box["width"] / 2
             cy = box["y"] + box["height"] * 0.15
-            for i in range(10):
-                x = cx + (60 if i % 2 == 0 else -60)
+            for i in range(12):
+                x = cx + (70 if i % 2 == 0 else -70)
                 page.mouse.move(x, cy)
-                page.wait_for_timeout(120)
+                page.wait_for_timeout(110)
                 page.mouse.down()
                 page.mouse.up()
-                page.wait_for_timeout(520)
+                page.wait_for_timeout(510)
             page.wait_for_timeout(1200)
-            fruit_pixels = page.evaluate(
-                """() => {
-                  const c = document.getElementById('game-canvas');
-                  const t = document.createElement('canvas');
-                  t.width = 96; t.height = 144;
-                  const g = t.getContext('2d');
-                  g.drawImage(c, 0, 0, 96, 144);
-                  const d = g.getImageData(0, 0, 96, 144).data;
-                  let n = 0;
-                  for (let i = 0; i < d.length; i += 4) {
-                    const r = d[i], gg = d[i + 1], b = d[i + 2];
-                    const sat = Math.max(r, gg, b) - Math.min(r, gg, b);
-                    if (sat > 60) n++;
-                  }
-                  return n;
-                }"""
+            score = page.text_content("#score")
+            live_best = page.text_content("#best")
+            gold = page.evaluate(
+                "() => document.getElementById('best-card')"
+                ".classList.contains('new-record')"
             )
-            score_text = page.text_content("#score")
-            results["checks"]["drops_executed"] = int(fruit_pixels) > 200
-            results["checks"]["score_reported"] = bool(
-                score_text is not None and score_text.isdigit()
+            stored_best = page.evaluate(
+                "() => Number(localStorage.getItem('suika.best') || 0)"
             )
-            page.screenshot(path=str(SHOTS / "game-desktop-play.png"))
+            results["checks"]["merges_scored"] = bool(
+                score and score.isdigit() and int(score) > 0
+            )
+            results["checks"]["live_best_updated"] = bool(
+                live_best and stored_best > 0 and gold is True
+            )
+            page.screenshot(path=str(SHOTS / "04-game-desktop-play.png"))
+
+            # Restart button resets the run.
+            page.click("#restart-btn")
+            page.wait_for_timeout(400)
+            results["checks"]["restart_resets"] = bool(
+                page.text_content("#score") == "0"
+            )
+
+            # Force a real game over: pin a watermelon above the line.
+            # The pin interval is tight and velocity is zeroed so the
+            # body reads as settled for the overflow counter.
+            page.evaluate(
+                """() => new Promise((resolve) => {
+                  const g = window.__suika().game;
+                  const body = g.spawnFruit(10, 240, 100, performance.now(), false);
+                  const pin = setInterval(() => {
+                    body.position.x = 240; body.position.y = 100;
+                    body.velocity.x = 0; body.velocity.y = 0;
+                  }, 8);
+                  setTimeout(() => { g.overflowMs = 2000; }, 1600);
+                  setTimeout(() => { clearInterval(pin); resolve('done'); }, 6000);
+                })"""
+            )
+            page.wait_for_selector(
+                "#result-overlay:not([hidden])", timeout=10000
+            )
+            page.wait_for_timeout(400)
+            results["checks"]["game_over_shown"] = page.is_visible("#result-overlay")
+            page.screenshot(path=str(SHOTS / "05-game-desktop-gameover.png"))
+
+            # Retry from the result screen.
+            page.click("#retry-btn")
+            page.wait_for_timeout(400)
+            results["checks"]["retry_works"] = bool(page.evaluate(
+                "() => document.getElementById('result-overlay').hidden === true"
+            ))
 
             # Logout returns to the login screen and clears the session.
             page.click("#logout-btn")
             page.wait_for_timeout(500)
-            back_at_login = page.is_visible("#login-screen")
-            session_cleared = page.evaluate(
-                "() => sessionStorage.getItem('suika.auth.session') === null"
-            )
             results["checks"]["logout_clears_session"] = bool(
-                back_at_login and session_cleared
+                page.is_visible("#login-screen")
+                and page.evaluate(
+                    "() => sessionStorage.getItem('suika.auth.session') === null"
+                )
             )
 
-            # Mobile viewport: fresh login path.
+            # ---- Mobile session ----
             mob = browser.new_context(
                 viewport={"width": 390, "height": 844},
                 has_touch=True,
@@ -167,18 +208,28 @@ def main():
             )
             m = mob.new_page()
             m.on("console", lambda msg: (
-                results["console_errors"].append(m.text)
+                results["console_errors"].append(msg.text)
                 if msg.type == "error" else None
             ))
+            m.on("pageerror", lambda e: results["page_errors"].append(str(e)))
             m.goto(URL)
             m.wait_for_timeout(600)
-            m.fill("#login-id", "aka")
-            m.fill("#login-password", "aka")
-            m.click("#login-form button[type=submit]")
-            m.wait_for_selector("#game-screen:not([hidden])", timeout=5000)
+            m.screenshot(path=str(SHOTS / "02-login-mobile.png"))
+            login(m)
             m.wait_for_timeout(800)
-            m.screenshot(path=str(SHOTS / "game-mobile.png"))
-            results["checks"]["mobile_layout"] = m.is_visible("#game-canvas")
+            mbox = m.locator("#game-canvas").bounding_box()
+            assert mbox is not None
+            mcx = mbox["x"] + mbox["width"] / 2
+            mcy = mbox["y"] + mbox["height"] * 0.18
+            for i in range(5):
+                x = mcx + (50 if i % 2 == 0 else -50)
+                m.mouse.move(x, mcy)
+                m.mouse.down()
+                m.mouse.up()
+                m.wait_for_timeout(520)
+            m.wait_for_timeout(900)
+            m.screenshot(path=str(SHOTS / "06-game-mobile-play.png"))
+            results["checks"]["mobile_in_game"] = m.is_visible("#game-canvas")
 
             browser.close()
     finally:

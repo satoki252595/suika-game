@@ -41,6 +41,35 @@ export function nextStage(stage: number): number {
   return Math.min(stage + 1, MAX_STAGE);
 }
 
+/** True when the score just beat the stored best (and is non-zero). */
+export function isNewRecord(score: number, best: number): boolean {
+  return score > best && score > 0;
+}
+
+export interface RunStats {
+  score: number;
+  maxCombo: number;
+  maxStage: number;
+  overflowMs: number;
+  gameOver: boolean;
+}
+
+/** Fresh stats for a (re)start. Used by the engine reset path. */
+export function resetStats(): RunStats {
+  return {
+    score: 0,
+    maxCombo: 0,
+    maxStage: 0,
+    overflowMs: 0,
+    gameOver: false,
+  };
+}
+
+/** Toggle a password input type between password and text. */
+export function nextInputType(current: string): string {
+  return current === 'password' ? 'text' : 'password';
+}
+
 export function mergePoints(newStage: number, combo: number): number {
   const base = BASE_POINTS[Math.max(0, Math.min(newStage, MAX_STAGE))] ?? 10;
   return base * Math.max(1, combo);

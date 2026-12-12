@@ -3,15 +3,28 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>フルーツパーラー・スイカゲーム</title>
+    <title>スイカゲーム</title>
   </head>
   <body>
     <div id="app">
       <!-- Login screen -->
       <section id="login-screen" class="screen">
+        <div class="login-fruit-layer" aria-hidden="true">
+          <canvas class="float-fruit f1" width="72" height="72"></canvas>
+          <canvas class="float-fruit f2" width="72" height="72"></canvas>
+          <canvas class="float-fruit f3" width="72" height="72"></canvas>
+          <canvas class="float-fruit f4" width="72" height="72"></canvas>
+          <canvas class="float-fruit f5" width="72" height="72"></canvas>
+          <canvas class="float-fruit f6" width="72" height="72"></canvas>
+        </div>
         <div class="login-card">
-          <h1 class="logo">フルーツパーラー</h1>
-          <p class="tagline">同じフルーツを2つ合わせて進化させよう</p>
+          <div class="emblem-row" id="login-emblem" aria-hidden="true">
+            <canvas width="52" height="52"></canvas>
+            <canvas width="52" height="52"></canvas>
+            <canvas width="52" height="52"></canvas>
+          </div>
+          <h1 class="logo">スイカゲーム</h1>
+          <p class="tagline">同じフルーツを合わせて大きなスイカを作ろう</p>
           <form id="login-form" autocomplete="off">
             <label>
               <span>ID</span>
@@ -25,13 +38,23 @@
             </label>
             <label>
               <span>パスワード</span>
-              <input
-                id="login-password"
-                type="password"
-                name="password"
-                placeholder="パスワードを入力"
-                autocomplete="current-password"
-              />
+              <span class="pw-wrap">
+                <input
+                  id="login-password"
+                  type="password"
+                  name="password"
+                  placeholder="パスワードを入力"
+                  autocomplete="current-password"
+                />
+                <button
+                  id="pw-toggle"
+                  class="pw-toggle"
+                  type="button"
+                  aria-label="パスワードの表示を切り替え"
+                >
+                  表示
+                </button>
+              </span>
             </label>
             <p id="login-error" class="error" role="alert" hidden></p>
             <button type="submit" class="btn primary">ログインして遊ぶ</button>
@@ -40,50 +63,91 @@
       </section>
 
       <!-- Game screen -->
-      <section id="game-screen" class="screen" hidden>
-        <header class="hud">
-          <div class="hud-group">
-            <span class="hud-label">スコア</span>
-            <span id="score" class="score">0</span>
+      <section id="game-screen" class="screen game" hidden>
+        <aside class="panel panel-left">
+          <div class="title-block">
+            <canvas id="emblem-canvas" width="56" height="56"></canvas>
+            <div>
+              <h1 class="game-title">スイカゲーム</h1>
+              <p class="game-sub">フルーツを合わせて進化させよう</p>
+            </div>
           </div>
-          <div class="hud-group">
-            <span class="hud-label">ベスト</span>
-            <span id="best">0</span>
+          <div class="stat-card">
+            <span class="stat-label">スコア</span>
+            <span id="score" class="stat-value">0</span>
           </div>
-          <div class="hud-group">
-            <span class="hud-label">NEXT</span>
-            <canvas id="next-canvas" width="44" height="44"></canvas>
+          <div class="stat-card" id="best-card">
+            <span class="stat-label">ベスト</span>
+            <span id="best" class="stat-value">0</span>
           </div>
-          <div class="hud-actions">
+          <p class="guide">
+            ドラッグで位置合わせ、離して落下<br />
+            キーボード: ← → で移動、Spaceで落下
+          </p>
+          <div class="panel-actions">
+            <button id="restart-btn" class="btn small" type="button">やり直す</button>
             <button id="mute-btn" class="btn small" type="button">音 ON</button>
             <button id="logout-btn" class="btn small" type="button">ログアウト</button>
           </div>
-        </header>
+        </aside>
 
-        <main class="board-wrap">
-          <canvas id="game-canvas"></canvas>
-          <div id="result-overlay" class="overlay" hidden>
-            <div class="result-card">
-              <h2>ゲームオーバー</h2>
-              <p id="new-record" class="record" hidden>新記録！</p>
-              <dl class="result-stats">
-                <div><dt>スコア</dt><dd id="result-score">0</dd></div>
-                <div><dt>ベスト</dt><dd id="result-best">0</dd></div>
-                <div><dt>最大コンボ</dt><dd id="result-combo">0</dd></div>
-              </dl>
-              <p class="result-max">
-                最大フルーツ: <span id="result-fruit-name">さくらんぼ</span>
-              </p>
-              <canvas id="result-fruit" width="96" height="96"></canvas>
-              <button id="retry-btn" class="btn primary" type="button">もう一度遊ぶ</button>
+        <main class="stage">
+          <div class="board-wrap">
+            <canvas id="game-canvas"></canvas>
+            <div id="result-overlay" class="overlay" hidden>
+              <div class="result-card">
+                <h2>ゲームオーバー</h2>
+                <p id="new-record" class="record" hidden>新記録！</p>
+                <dl class="result-stats">
+                  <div><dt>スコア</dt><dd id="result-score">0</dd></div>
+                  <div><dt>ベスト</dt><dd id="result-best">0</dd></div>
+                  <div><dt>最大コンボ</dt><dd id="result-combo">0</dd></div>
+                </dl>
+                <p class="result-max">
+                  最大フルーツ: <span id="result-fruit-name">さくらんぼ</span>
+                </p>
+                <canvas id="result-fruit" width="96" height="96"></canvas>
+                <button id="retry-btn" class="btn primary" type="button">もう一度遊ぶ</button>
+              </div>
             </div>
           </div>
+          <!-- Mobile compact HUD (shown below desktop breakpoint) -->
+          <div class="mobile-hud">
+            <div class="mh-group">
+              <span class="hud-label">スコア</span>
+              <span id="m-score" class="score">0</span>
+            </div>
+            <div class="mh-group">
+              <span class="hud-label">ベスト</span>
+              <span id="m-best">0</span>
+            </div>
+            <div class="mh-group">
+              <span class="hud-label">NEXT</span>
+              <canvas id="m-next-canvas" width="36" height="36"></canvas>
+            </div>
+            <div class="mh-actions">
+              <button id="m-restart-btn" class="btn small" type="button">やり直す</button>
+              <button id="m-mute-btn" class="btn small" type="button">音 ON</button>
+              <button id="m-logout-btn" class="btn small" type="button">ログアウト</button>
+            </div>
+          </div>
+          <section class="mobile-chart">
+            <h2>シンカの輪</h2>
+            <ol id="m-chart-row" class="chart-row"></ol>
+          </section>
         </main>
 
-        <section class="chart">
-          <h2>シンカの輪</h2>
-          <ol id="chart-row" class="chart-row"></ol>
-        </section>
+        <aside class="panel panel-right">
+          <div class="next-card">
+            <span class="next-label">NEXT</span>
+            <canvas id="next-canvas" width="80" height="80"></canvas>
+            <span id="next-name" class="next-name">さくらんぼ</span>
+          </div>
+          <section class="chart">
+            <h2>シンカの輪</h2>
+            <ol id="chart-row" class="chart-row"></ol>
+          </section>
+        </aside>
       </section>
     </div>
     <script type="module" src="/src/main.ts"></script>

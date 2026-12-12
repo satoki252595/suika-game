@@ -6,10 +6,13 @@ import {
   WATERMELON_PAIR_BONUS,
   canMerge,
   isGraceFresh,
+  isNewRecord,
   mergePoints,
   nextCombo,
+  nextInputType,
   nextStage,
   pickSpawnStage,
+  resetStats,
   shouldGameOver,
   OVERFLOW_GRACE_MS,
   OVERFLOW_LIMIT_MS,
@@ -124,5 +127,48 @@ describe('game over grace and countdown', () => {
   it('games over at and beyond the overflow limit', () => {
     expect(shouldGameOver(OVERFLOW_LIMIT_MS)).toBe(true);
     expect(shouldGameOver(OVERFLOW_LIMIT_MS + 500)).toBe(true);
+  });
+});
+
+describe('live best score', () => {
+  it('flags a new record only when the score strictly passes', () => {
+    expect(isNewRecord(100, 50)).toBe(true);
+    expect(isNewRecord(100, 100)).toBe(false);
+    expect(isNewRecord(40, 50)).toBe(false);
+  });
+
+  it('never flags zero as a record', () => {
+    expect(isNewRecord(0, 0)).toBe(false);
+  });
+});
+
+describe('restart stats', () => {
+  it('resets every run stat to a clean slate', () => {
+    expect(resetStats()).toEqual({
+      score: 0,
+      maxCombo: 0,
+      maxStage: 0,
+      overflowMs: 0,
+      gameOver: false,
+    });
+  });
+
+  it('returns a fresh object each call', () => {
+    const a = resetStats();
+    const b = resetStats();
+    expect(a).toEqual(b);
+    expect(a).not.toBe(b);
+  });
+});
+
+describe('password visibility toggle', () => {
+  it('flips between password and text', () => {
+    expect(nextInputType('password')).toBe('text');
+    expect(nextInputType('text')).toBe('password');
+  });
+
+  it('round-trips back to the original type', () => {
+    expect(nextInputType(nextInputType('password'))).toBe('password');
+    expect(nextInputType(nextInputType('text'))).toBe('text');
   });
 });

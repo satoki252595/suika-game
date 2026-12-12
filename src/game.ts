@@ -14,6 +14,7 @@ import {
   nextCombo,
   nextStage,
   pickSpawnStage,
+  resetStats,
   shouldGameOver,
 } from './game-logic';
 import { drawFruit, type FaceMode } from './fruits';
@@ -101,6 +102,7 @@ export class Game {
   lastDropAt = -Infinity;
   overflowMs = 0;
   private lastTickAt = -Infinity;
+  private mascotBounceAt = -Infinity;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -135,11 +137,14 @@ export class Game {
     this.pending = [];
     this.particles = [];
     this.texts = [];
-    this.score = 0;
-    this.maxCombo = 0;
-    this.maxStage = 0;
-    this.overflowMs = 0;
-    this.gameOver = false;
+    const fresh = resetStats();
+    this.score = fresh.score;
+    this.maxCombo = fresh.maxCombo;
+    this.maxStage = fresh.maxStage;
+    this.overflowMs = fresh.overflowMs;
+    this.gameOver = fresh.gameOver;
+    this.currentCombo = 0;
+    this.lastMergeAt = null;
     this.acc = 0;
     this.currentStage = pickSpawnStage();
     this.nextStage = pickSpawnStage();
@@ -195,6 +200,7 @@ export class Game {
   drop(now: number): boolean {
     if (!this.canDrop(now)) return false;
     this.lastDropAt = now;
+    this.mascotBounceAt = now;
     const stage = this.currentStage;
     this.currentStage = this.nextStage;
     this.nextStage = pickSpawnStage();
@@ -490,13 +496,39 @@ export class Game {
     ctx.fillStyle = sheen;
     ctx.fillRect(WALL, 0, 120, WORLD_H);
 
-    // Danger line.
+    // Brass rivets at the four corners.
+    const rivets: Array<[number, number]> = [
+      [WALL / 2, 34],
+      [WORLD_W - WALL / 2, 34],
+      [WALL / 2, WORLD_H - 34],
+      [WORLD_W - WALL / 2, WORLD_H - 34],
+    ];
+    for (const [rx, ry] of rivets) {
+      const rg = ctx.createRadialGradient(rx - 2, ry - 2, 1, rx, ry, 7);
+      rg.addColorStop(0, '#ffe9a8');
+      rg.addColorStop(0.6, '#d9a03c');
+      rg.addColorStop(1, '#8a6a2e');
+      ctx.fillStyle = rg;
+      ctx.beginPath();
+      ctx.arc(rx, ry, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(90,56,24,0.6)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+
+    // Danger line: coral-red dashed, red pulse above while counting down.
     const danger = this.overflowMs > 0;
     const blinkOn = danger && Math.floor(now / 250) % 2 === 0;
+    if (danger) {
+      const pulse = 0.1 + 0.08 * Math.sin(now / 140);
+      ctx.fillStyle = `rgba(229,57,53,${pulse})`;
+      ctx.fillRect(WALL, 0, WORLD_W - WALL * 2, DANGER_Y);
+    }
     ctx.save();
-    ctx.strokeStyle = danger && blinkOn ? '#e03131' : '#d9a03c';
-    ctx.lineWidth = danger ? 3.5 : 2.5;
-    ctx.setLineDash([10, 8]);
+    ctx.strokeStyle = '#ff6b5e';
+    ctx.lineWidth = danger ? 4 : 3;
+    ctx.setLineDash([12, 8]);
     ctx.beginPath();
     ctx.moveTo(WALL, DANGER_Y);
     ctx.lineTo(WORLD_W - WALL, DANGER_Y);
@@ -504,15 +536,28 @@ export class Game {
     ctx.restore();
     if (danger) {
       const frac = Math.min(1, this.overflowMs / OVERFLOW_LIMIT_MS);
-      const remain = Math.max(0, (OVERFLOW_LIMIT_MS - this.overflowMs) / 1000).toFixed(1);
-      ctx.fillStyle = 'rgba(224,49,49,0.85)';
-      ctx.font = 'bold 20px sans-serif';
+      const remainSec = Math.max(0, (OVERFLOW_LIMIT_MS - this.overflowMs) / 1000);
+      const count = Math.max(1, Math.ceil(remainSec));
+      ctx.save();
       ctx.textAlign = 'center';
-      ctx.fillText(`危険！ ${remain}`, WORLD_W / 2, DANGER_Y - 12);
-      ctx.fillStyle = 'rgba(224,49,49,0.18)';
-      ctx.fillRect(WALL, DANGER_Y - 30, WORLD_W - WALL * 2, 8);
+      ctx.font = 'bold 52px sans-serif';
+      ctx.lineWidth = 8;
+      ctx.strokeStyle = blinkOn ? '#7a1010' : '#e03131';
+      ctx.strokeText(String(count), WORLD_W / 2, DANGER_Y - 46);
+      ctx.fillStyle = blinkOn ? '#ffd0d0' : '#ffffff';
+      ctx.fillText(String(count), WORLD_W / 2, DANGER_Y - 46);
+      ctx.restore();
+      ctx.fillStyle = 'rgba(229,57,53,0.18)';
+      ctx.fillRect(WALL, DANGER_Y - 26, WORLD_W - WALL * 2, 7);
       ctx.fillStyle = '#e03131';
-      ctx.fillRect(WALL, DANGER_Y - 30, (WORLD_W - WALL * 2) * frac, 8);
+      ctx.fillRect(WALL, DANGER_Y - 26, (WORLD_W - WALL * 2) * frac, 7);
+    } else {
+      ctx.save();
+      ctx.fillStyle = 'rgba(201,107,80,0.75)';
+      ctx.font = 'bold 13px sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText('デンジャーライン', WALL + 6, DANGER_Y - 8);
+      ctx.restore();
     }
 
     // Drop guide line.
@@ -573,12 +618,45 @@ export class Game {
       ctx.restore();
     }
 
-    // Pending drop preview.
+    // Pending drop preview held by the mochi cloud mascot.
     if (!this.gameOver) {
+      const r = RADII[this.currentStage];
+      const cloudY = SPAWN_Y + r * 0.62;
+      const sinceDrop = now - this.mascotBounceAt;
+      let squash = [1, 1] as [number, number];
+      if (sinceDrop >= 0 && sinceDrop < 320) {
+        const s = Math.sin((sinceDrop / 320) * Math.PI);
+        squash = [1 + 0.22 * s, 1 - 0.28 * s];
+      }
+      ctx.save();
+      ctx.translate(this.dropX, cloudY);
+      ctx.scale(squash[0], squash[1]);
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = '#e8d5a8';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, r * 1.35, r * 0.42, 0, 0, Math.PI * 2);
+      ctx.ellipse(-r * 0.85, -r * 0.1, r * 0.5, r * 0.34, 0, 0, Math.PI * 2);
+      ctx.ellipse(r * 0.85, -r * 0.1, r * 0.5, r * 0.34, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, -r * 0.34, r * 0.62, r * 0.4, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Tiny cheerful face.
+      ctx.fillStyle = '#3a2a22';
+      for (const s of [-1, 1]) {
+        ctx.beginPath();
+        ctx.arc(s * r * 0.34, -r * 0.05, Math.max(1.5, r * 0.06), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.beginPath();
+      ctx.arc(0, r * 0.06, r * 0.12, 0.15 * Math.PI, 0.85 * Math.PI);
+      ctx.strokeStyle = '#3a2a22';
+      ctx.stroke();
+      ctx.restore();
       ctx.save();
       ctx.translate(this.dropX, SPAWN_Y);
-      ctx.globalAlpha = 0.92;
-      drawFruit(ctx, this.currentStage, RADII[this.currentStage]);
+      ctx.globalAlpha = 0.95;
+      drawFruit(ctx, this.currentStage, r);
       ctx.restore();
     }
 
