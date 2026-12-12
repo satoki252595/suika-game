@@ -4,6 +4,20 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>スイカゲーム</title>
+    <!-- PWA -->
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <meta name="theme-color" content="#fdf3d8" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="スイカゲーム" />
+    <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+    <meta name="description" content="同じフルーツを合わせて大きなスイカを作ろう。ほこもこ雲マスコットと一緒に、爽快な連鎖を楽しむスイカゲーム。" />
+    <!-- Cute rounded web font (offline falls back to local maru gothic) -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@500;700;900&family=M+PLUS+Rounded+1c:wght@500;700;800&display=swap" rel="stylesheet" />
   </head>
   <body>
     <div id="app">
@@ -94,10 +108,12 @@
         <main class="stage">
           <div class="board-wrap">
             <canvas id="game-canvas" width="480" height="720"></canvas>
+            <div id="celebration-banner" class="celebration-banner" hidden></div>
             <div id="result-overlay" class="overlay" hidden>
               <div class="result-card">
                 <h2>ゲームオーバー</h2>
                 <p id="new-record" class="record" hidden>新記録！</p>
+                <p class="result-rank-badge"><span id="result-rank">スイカマスター 🍉</span> <span id="result-stars" class="result-stars">★★★★★</span></p>
                 <dl class="result-stats">
                   <div><dt>スコア</dt><dd id="result-score">0</dd></div>
                   <div><dt>ベスト</dt><dd id="result-best">0</dd></div>
@@ -150,6 +166,8 @@
         </aside>
       </section>
     </div>
+    <!-- PWA install prompt (only when beforeinstallprompt fires) -->
+    <button id="install-btn" class="install-btn" type="button" hidden>📲 アプリ追加</button>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

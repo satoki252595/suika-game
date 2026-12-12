@@ -6,7 +6,7 @@ import {
   verifyCredentials,
 } from './auth';
 import { Game, WORLD_W } from './game';
-import { FRUIT_NAMES, isNewRecord, nextInputType } from './game-logic';
+import { FRUIT_NAMES, isNewRecord, nextInputType, rankFor } from './game-logic';
 import { renderFruitPreview } from './fruits';
 import { SoundEngine } from './sound';
 
@@ -39,6 +39,10 @@ const resultFruitName = document.getElementById('result-fruit-name')!;
 const resultFruit = document.getElementById('result-fruit') as HTMLCanvasElement;
 const newRecord = document.getElementById('new-record')!;
 const retryBtn = document.getElementById('retry-btn') as HTMLButtonElement;
+const resultRank = document.getElementById('result-rank')!;
+const resultStars = document.getElementById('result-stars')!;
+const banner = document.getElementById('celebration-banner')!;
+const installBtn = document.getElementById('install-btn') as HTMLButtonElement;
 
 const mScoreEl = document.getElementById('m-score')!;
 const mBestEl = document.getElementById('m-best')!;
@@ -172,6 +176,9 @@ function startGame(): void {
       sound.drop();
       refreshNext();
     },
+    onCelebration: (text) => {
+      showBanner(text);
+    },
     onGameOver: (r) => {
       const best = sessionBest;
       const isRecord = isNewRecord(r.score, best);
@@ -182,6 +189,9 @@ function startGame(): void {
       resultBest.textContent = String(finalBest);
       resultCombo.textContent = String(r.maxCombo);
       resultFruitName.textContent = FRUIT_NAMES[r.maxStage];
+      const rank = rankFor(r.maxStage);
+      resultRank.textContent = rank.title;
+      resultStars.textContent = '★'.repeat(rank.stars) + '☆'.repeat(5 - rank.stars);
       newRecord.hidden = !isRecord;
       setBestDisplay(finalBest);
       bestCard.classList.toggle('new-record', isRecord);
@@ -335,6 +345,45 @@ window.addEventListener('pointerdown', () => sound.unlock(), { once: true });
     renderFruitPreview(emblems[i] as HTMLCanvasElement, s),
   );
 })();
+
+// Non-blocking celebration banner for big births (watermelon / melon / pineapple).
+let bannerTimer = 0;
+function showBanner(text: string): void {
+  banner.textContent = text;
+  banner.hidden = false;
+  banner.classList.remove('pop');
+  void banner.offsetWidth;
+  banner.classList.add('pop');
+  window.clearTimeout(bannerTimer);
+  bannerTimer = window.setTimeout(() => {
+    banner.hidden = true;
+  }, 2200);
+}
+
+// Install prompt: show the button only when the browser offers it.
+let deferredPrompt: { prompt: () => void } | null = null;
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  deferredPrompt = e as unknown as { prompt: () => void };
+  installBtn.hidden = false;
+});
+installBtn.addEventListener('click', () => {
+  if (!deferredPrompt) return;
+  deferredPrompt.prompt();
+  deferredPrompt = null;
+  installBtn.hidden = true;
+});
+
+// Service worker (offline + auto-update). Relative URL so the
+// GitHub Pages subpath (/suika-game/) works unchanged.
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    const swUrl = new URL('sw.js', document.baseURI).href;
+    navigator.serviceWorker.register(swUrl).catch(() => {
+      /* offline support is best-effort */
+    });
+  });
+}
 
 // Test hook for automated browser verification (read-only handle).
 (window as unknown as { __suika: () => { game: Game | null } }).__suika =

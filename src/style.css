@@ -25,9 +25,18 @@ body {
   padding: 0;
   background: linear-gradient(180deg, var(--cream), var(--honey));
   color: var(--dark);
-  font-family: "Hiragino Maru Gothic ProN", "Hiragino Sans", "Noto Sans JP",
+  font-family: "Zen Maru Gothic", "M PLUS Rounded 1c",
+    "Hiragino Maru Gothic ProN", "Hiragino Sans", "Noto Sans JP",
     "Yu Gothic", sans-serif;
   min-height: 100dvh;
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 #app {
@@ -38,7 +47,8 @@ body {
 
 .screen {
   width: min(560px, 100%);
-  padding: 16px;
+  padding: calc(16px + env(safe-area-inset-top)) 16px
+    calc(16px + env(safe-area-inset-bottom));
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -131,7 +141,8 @@ body {
 }
 
 #login-form input {
-  font-size: 1rem;
+  /* 16px+ prevents iOS Safari auto-zoom on focus. */
+  font-size: 16px;
   padding: 12px;
   border: 2px solid var(--line);
   border-radius: 12px;
@@ -325,6 +336,74 @@ body {
   height: 100%;
   display: block;
   touch-action: none;
+  overscroll-behavior: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* Celebration banner for big births (non-blocking, pointer-transparent). */
+.celebration-banner {
+  position: absolute;
+  left: 50%;
+  top: 22%;
+  transform: translateX(-50%);
+  z-index: 5;
+  pointer-events: none;
+  background: linear-gradient(135deg, #ffe9a8, #ffd94d);
+  border: 3px solid #b87700;
+  color: #7c4f28;
+  font-weight: 900;
+  font-size: 1.25rem;
+  padding: 8px 20px;
+  border-radius: 999px;
+  box-shadow: 0 8px 24px rgba(124, 79, 40, 0.35);
+  white-space: nowrap;
+}
+
+.celebration-banner.pop {
+  animation: banner-pop 0.4s ease-out;
+}
+
+@keyframes banner-pop {
+  0% { transform: translateX(-50%) scale(0.4); }
+  60% { transform: translateX(-50%) scale(1.15); }
+  100% { transform: translateX(-50%) scale(1); }
+}
+
+/* Result rank badge + stars. */
+.result-rank-badge {
+  margin: 0 0 6px;
+  background: linear-gradient(135deg, #fff6d6, #ffe58a);
+  border: 2px solid var(--gold);
+  border-radius: 999px;
+  padding: 4px 14px;
+  font-weight: bold;
+  color: #7c4f28;
+  font-size: 0.95rem;
+}
+
+.result-stars {
+  color: #e89b00;
+  letter-spacing: 0.2em;
+}
+
+/* PWA install pill (shown only after beforeinstallprompt). */
+.install-btn {
+  position: fixed;
+  right: 14px;
+  bottom: calc(14px + env(safe-area-inset-bottom));
+  z-index: 50;
+  font-family: inherit;
+  font-weight: bold;
+  font-size: 0.85rem;
+  padding: 10px 16px;
+  border-radius: 999px;
+  border: 2px solid var(--brown);
+  background: var(--accent);
+  color: #fff;
+  box-shadow: 0 6px 18px rgba(124, 79, 40, 0.35);
+  cursor: pointer;
 }
 
 /* ---------- Right panel ---------- */
@@ -565,10 +644,15 @@ body {
     padding: 10px;
   }
   .stage {
-    height: 100dvh;
+    /* Zero scroll: fit HUD + board + chart inside the viewport,
+       respecting the parent padding (10px top + 10px bottom) and
+       notch / home-bar safe areas. */
+    height: calc(100dvh - 20px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
     display: flex;
     flex-direction: column;
     gap: 8px;
+    min-height: 0;
+    overflow: hidden;
   }
   .mobile-hud {
     order: -1;

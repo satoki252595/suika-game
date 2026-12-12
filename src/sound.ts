@@ -4,7 +4,10 @@
 const MUTE_KEY = 'suika.muted';
 
 // Pentatonic ladder for merges: higher stage / combo = higher note.
-const PENTA = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66, 1318.51];
+const PENTA = [
+  523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66, 1318.51, 1567.98,
+  1760.0, 2093.0,
+];
 
 export class SoundEngine {
   private ctx: AudioContext | null = null;
@@ -68,27 +71,80 @@ export class SoundEngine {
     osc.stop(t0 + dur + 0.05);
   }
 
+  /** Frequency-swept chirp for cute pop sounds. */
+  private chirp(
+    from: number,
+    to: number,
+    dur: number,
+    type: OscillatorType,
+    vol: number,
+    when = 0,
+  ): void {
+    if (this.muted || !this.ctx || !this.master) return;
+    const t0 = this.ctx.currentTime + when;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(from, t0);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(20, to), t0 + dur);
+    gain.gain.setValueAtTime(0, t0);
+    gain.gain.linearRampToValueAtTime(vol, t0 + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    osc.connect(gain).connect(this.master);
+    osc.start(t0);
+    osc.stop(t0 + dur + 0.05);
+  }
+
   private chord(freqs: number[], dur: number, type: OscillatorType, vol: number): void {
     freqs.forEach((f, i) => this.tone(f, dur, type, vol, i * 0.09));
   }
 
+  /** Cute light drop "poyo!" chirp. */
   drop(): void {
-    this.tone(320, 0.12, 'sine', 0.4);
-    this.tone(180, 0.16, 'sine', 0.3, 0.03);
+    this.chirp(520, 940, 0.1, 'sine', 0.32);
+    this.tone(1180, 0.07, 'sine', 0.14, 0.02);
   }
 
-  /** Marimba-like pop; pitch climbs with stage and combo. */
+  /** Soft landing "pom!" thump. */
+  land(): void {
+    this.chirp(280, 130, 0.11, 'sine', 0.35);
+    this.tone(140, 0.13, 'triangle', 0.22, 0.01);
+  }
+
+  /**
+   * Layered merge voice: marimba base + sparkly bell overtone + low pop.
+   * Pitch climbs the pentatonic ladder with stage and combo; fever adds
+   * a rising arpeggio.
+   */
   merge(stage: number, combo: number): void {
-    const idx = Math.min(PENTA.length - 1, stage + Math.min(combo - 1, 2));
-    const base = PENTA[idx];
-    this.tone(base, 0.28, 'sine', 0.55);
-    this.tone(base * 2, 0.18, 'sine', 0.2);
-    this.tone(base * 1.5, 0.2, 'triangle', 0.18, 0.02);
+    const idx = Math.min(PENTA.length - 1, stage + Math.min(combo - 1, 3));
+    const base = PENTA[idx] ?? PENTA[0];
+    // Marimba body.
+    this.tone(base, 0.3, 'sine', 0.5);
+    this.tone(base * 1.5, 0.22, 'triangle', 0.2, 0.02);
+    // High bell overtone sparkle.
+    this.tone(base * 4, 0.16, 'sine', 0.12);
+    this.tone(base * 3, 0.2, 'sine', 0.1, 0.03);
+    // Low pop underneath.
+    this.chirp(base * 0.5, base * 0.32, 0.14, 'sine', 0.3);
+    if (combo >= 3) {
+      // Fever arpeggio: three notes climbing.
+      this.tone(base * 1.25, 0.16, 'sine', 0.22, 0.06);
+      this.tone(base * 1.5, 0.16, 'sine', 0.22, 0.12);
+      this.tone(base * 2, 0.24, 'sine', 0.24, 0.18);
+    }
+    if (combo >= 5) {
+      this.tone(base * 2.5, 0.26, 'triangle', 0.2, 0.24);
+      this.tone(base * 3, 0.3, 'sine', 0.2, 0.3);
+    }
   }
 
+  /** Luxurious watermelon fanfare. */
   watermelon(): void {
     this.chord([523.25, 659.25, 783.99, 1046.5], 0.6, 'sine', 0.45);
     this.chord([1046.5, 1318.51, 1567.98], 0.7, 'triangle', 0.3);
+    this.chord([659.25, 783.99, 1046.5, 1318.51], 0.9, 'sine', 0.35);
+    this.tone(261.63, 0.9, 'triangle', 0.3, 0.1);
   }
 
   tick(): void {

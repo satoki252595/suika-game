@@ -4,7 +4,16 @@ import {
   FRUIT_COUNT,
   SPAWN_WEIGHTS,
   WATERMELON_PAIR_BONUS,
+  COMBO_WINDOW_MS,
+  DROPCoolDOWN_MS,
+  OVERFLOW_LIMIT_MS,
+  FEVER_COMBO,
+  GRAVITY_Y,
   canMerge,
+  comboLabel,
+  birthBanner,
+  hitStopMs,
+  isFever,
   isGraceFresh,
   isNewRecord,
   mergePoints,
@@ -12,10 +21,10 @@ import {
   nextInputType,
   nextStage,
   pickSpawnStage,
+  rankFor,
   resetStats,
   shouldGameOver,
   OVERFLOW_GRACE_MS,
-  OVERFLOW_LIMIT_MS,
 } from './game-logic';
 import type { FruitRef } from './game-logic';
 
@@ -50,6 +59,30 @@ describe('score and combo', () => {
     expect(mergePoints(1, 1)).toBeLessThan(mergePoints(5, 1));
   });
 
+  it('pays a fever bonus from 3 chains on', () => {
+    const base = mergePoints(5, 1);
+    // combo 3 = base*3 + base*1; combo 5 = base*5 + base*3.
+    expect(mergePoints(5, 3)).toBe(base * 3 + base);
+    expect(mergePoints(5, 5)).toBe(base * 5 + base * 3);
+    expect(mergePoints(5, 4)).toBeGreaterThan(mergePoints(5, 3));
+  });
+
+  it('escalates the combo celebration label', () => {
+    expect(comboLabel(1)).toBe('');
+    expect(comboLabel(2)).toContain('2 CHAIN');
+    expect(comboLabel(3)).toContain('GREAT');
+    expect(comboLabel(4)).toContain('EXCELLENT');
+    expect(comboLabel(5)).toContain('FEVER');
+    expect(comboLabel(9)).toContain('FEVER');
+  });
+
+  it('flags fever from the threshold chain on', () => {
+    expect(isFever(1)).toBe(false);
+    expect(isFever(FEVER_COMBO - 1)).toBe(false);
+    expect(isFever(FEVER_COMBO)).toBe(true);
+    expect(isFever(6)).toBe(true);
+  });
+
   it('extends the combo inside the window and resets outside it', () => {
     expect(nextCombo(0, 1000, null)).toBe(1);
     expect(nextCombo(1, 1500, 1000)).toBe(2);
@@ -57,8 +90,69 @@ describe('score and combo', () => {
     expect(nextCombo(3, 5000, 1000)).toBe(1);
   });
 
+  it('uses a 1.5s chain window', () => {
+    expect(COMBO_WINDOW_MS).toBe(1500);
+    expect(nextCombo(2, 1000 + 1500, 1000)).toBe(3);
+    expect(nextCombo(2, 1000 + 1501, 1000)).toBe(1);
+  });
+
   it('defines the watermelon pair bonus', () => {
     expect(WATERMELON_PAIR_BONUS).toBeGreaterThan(0);
+  });
+});
+
+describe('tempo tuning', () => {
+  it('drops on a fast ~260ms cooldown', () => {
+    expect(DROPCoolDOWN_MS).toBe(260);
+  });
+
+  it('counts down danger in 2.0s', () => {
+    expect(OVERFLOW_LIMIT_MS).toBe(2000);
+    expect(shouldGameOver(OVERFLOW_LIMIT_MS - 1)).toBe(false);
+    expect(shouldGameOver(OVERFLOW_LIMIT_MS)).toBe(true);
+  });
+
+  it('pulls gravity down harder than the old 1.0', () => {
+    expect(GRAVITY_Y).toBeGreaterThan(1.15);
+    expect(GRAVITY_Y).toBeLessThanOrEqual(1.3);
+  });
+});
+
+describe('hit-stop', () => {
+  it('freezes only for apple and above', () => {
+    expect(hitStopMs(0)).toBe(0);
+    expect(hitStopMs(4)).toBe(0);
+    expect(hitStopMs(5)).toBe(25);
+    expect(hitStopMs(6)).toBe(25);
+    expect(hitStopMs(9)).toBe(60);
+    expect(hitStopMs(10)).toBe(75);
+  });
+});
+
+describe('result ranks', () => {
+  it('titles the top ranks like a fruit master', () => {
+    expect(rankFor(10).title).toContain('スイカ');
+    expect(rankFor(9).title).toContain('メロン');
+    expect(rankFor(8).title).toContain('パイン');
+    expect(rankFor(7).title).toContain('もぎたて');
+  });
+
+  it('awards 1 to 5 stars by stage', () => {
+    expect(rankFor(0).stars).toBe(1);
+    expect(rankFor(10).stars).toBe(5);
+    expect(rankFor(5).stars).toBeGreaterThan(rankFor(1).stars);
+  });
+
+  it('clamps out-of-range stages', () => {
+    expect(rankFor(-1).title).toBe(rankFor(0).title);
+    expect(rankFor(99).title).toBe(rankFor(10).title);
+  });
+
+  it('announces only the big births', () => {
+    expect(birthBanner(10)).toBe('スイカ誕生！！');
+    expect(birthBanner(9)).toContain('メロン');
+    expect(birthBanner(8)).toContain('パイン');
+    expect(birthBanner(7)).toBe('');
   });
 });
 
@@ -82,6 +176,13 @@ describe('spawn weights', () => {
   it('weights sum to a positive total', () => {
     const total = SPAWN_WEIGHTS.reduce((a, b) => a + b, 0);
     expect(total).toBeGreaterThan(0);
+  });
+
+  it('keeps every stage reachable (chain-friendly balance)', () => {
+    for (const w of SPAWN_WEIGHTS) {
+      expect(w).toBeGreaterThan(0);
+    }
+    expect(SPAWN_WEIGHTS[0]).toBeLessThan(40);
   });
 });
 

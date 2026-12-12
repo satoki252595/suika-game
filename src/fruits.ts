@@ -3,7 +3,14 @@
 // stripes, dimple, blossom end...) so all eleven read at a glance,
 // while the physics body stays a smooth circle.
 
-export type FaceMode = 'normal' | 'blink' | 'happy' | 'worried';
+export type FaceMode =
+  | 'normal'
+  | 'blink'
+  | 'happy'
+  | 'worried'
+  | 'falling'
+  | 'squash'
+  | 'panic';
 
 interface Palette {
   light: string;
@@ -12,18 +19,19 @@ interface Palette {
   deep: string;
 }
 
+// Brighter, juicier pastel-candy palette.
 const PALETTES: readonly Palette[] = [
-  { light: '#ff9d9d', mid: '#e8394b', dark: '#b51f33', deep: '#8a1526' }, // cherry
-  { light: '#ffb3a0', mid: '#f2554d', dark: '#c22f37', deep: '#8f1f26' }, // strawberry
-  { light: '#c79bf2', mid: '#8b4fc4', dark: '#6435a0', deep: '#48246f' }, // grape
-  { light: '#ffc46b', mid: '#f5941f', dark: '#c46a0e', deep: '#8f4c0a' }, // dekopon
-  { light: '#ffab7a', mid: '#e8641b', dark: '#b84a0f', deep: '#84340b' }, // persimmon
-  { light: '#ff8f8f', mid: '#e02b2b', dark: '#ab1b1b', deep: '#7c1212' }, // apple
-  { light: '#f2f7b2', mid: '#cfe06b', dark: '#9db33f', deep: '#718229' }, // pear
-  { light: '#ffc0b8', mid: '#f4846f', dark: '#d95f4e', deep: '#b04738' }, // peach
-  { light: '#ffe27a', mid: '#f7c223', dark: '#cf9a0c', deep: '#9a7209' }, // pineapple
-  { light: '#d8f2c0', mid: '#a8dc82', dark: '#7eb655', deep: '#5a8a3c' }, // melon
-  { light: '#7bd88a', mid: '#2f9e44', dark: '#227a33', deep: '#185723' }, // watermelon
+  { light: '#ffb0b8', mid: '#f2576e', dark: '#c93a52', deep: '#9e2742' }, // cherry
+  { light: '#ffc4b2', mid: '#ff7a6e', dark: '#d94f45', deep: '#a83a33' }, // strawberry
+  { light: '#d9b6f7', mid: '#a678dd', dark: '#7d54b8', deep: '#5b3a85' }, // grape
+  { light: '#ffd48a', mid: '#ffa53a', dark: '#d47f1b', deep: '#a05e10' }, // dekopon
+  { light: '#ffc19a', mid: '#ff8a4a', dark: '#cf6425', deep: '#9c4a18' }, // persimmon
+  { light: '#ffa8a8', mid: '#f04949', dark: '#c23232', deep: '#932424' }, // apple
+  { light: '#f7fcda', mid: '#dbe87e', dark: '#aebf4e', deep: '#7f8f33' }, // pear
+  { light: '#ffd2c2', mid: '#ff9a8a', dark: '#e0705e', deep: '#b04e42' }, // peach
+  { light: '#ffe794', mid: '#ffd23e', dark: '#dfb11f', deep: '#a9850f' }, // pineapple
+  { light: '#e4f7cc', mid: '#b7e691', dark: '#8fc763', deep: '#64944a' }, // melon
+  { light: '#93e39e', mid: '#47b65a', dark: '#2f8a41', deep: '#1f652f' }, // watermelon
 ];
 
 function bodyGradient(
@@ -94,7 +102,39 @@ function cheeks(ctx: CanvasRenderingContext2D, r: number): void {
   ctx.restore();
 }
 
-function drawFace(ctx: CanvasRenderingContext2D, r: number, mode: FaceMode): void {
+function drawEyes(
+  ctx: CanvasRenderingContext2D,
+  ex: number,
+  eyeR: number,
+  ey: number,
+  open = 1,
+): void {
+  for (const s of [-1, 1]) {
+    ctx.save();
+    ctx.translate(s * ex, ey);
+    ctx.scale(1, open);
+    ctx.beginPath();
+    ctx.arc(0, 0, eyeR, 0, Math.PI * 2);
+    ctx.fill();
+    // Two catchlights: one large sparkle, one tiny dot.
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(eyeR * 0.38, -eyeR * 0.38, eyeR * 0.42, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(-eyeR * 0.32, eyeR * 0.34, eyeR * 0.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    ctx.fillStyle = '#3a2a22';
+  }
+}
+
+function drawFace(
+  ctx: CanvasRenderingContext2D,
+  r: number,
+  mode: FaceMode,
+  stage = 0,
+): void {
   const ey = -r * 0.12;
   const ex = r * 0.32;
   const eyeR = Math.max(1.8, r * 0.095);
@@ -111,19 +151,57 @@ function drawFace(ctx: CanvasRenderingContext2D, r: number, mode: FaceMode): voi
       ctx.lineTo(s * ex + eyeR * 1.3, ey);
       ctx.stroke();
     }
+    mouthFor(ctx, r, 'smile');
   } else if (mode === 'happy') {
     for (const s of [-1, 1]) {
       ctx.beginPath();
       ctx.arc(s * ex, ey + eyeR * 0.4, eyeR * 1.1, Math.PI * 1.15, Math.PI * 1.85);
       ctx.stroke();
     }
+    // Big open grin (▽).
     ctx.beginPath();
-    ctx.arc(0, r * 0.3, r * 0.24, 0, Math.PI);
+    ctx.arc(0, r * 0.26, r * 0.26, 0, Math.PI);
     ctx.fillStyle = '#7a3b2e';
     ctx.fill();
     ctx.beginPath();
-    ctx.ellipse(0, r * 0.37, r * 0.15, r * 0.09, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, r * 0.36, r * 0.16, r * 0.1, 0, 0, Math.PI * 2);
     ctx.fillStyle = '#ff8f8f';
+    ctx.fill();
+  } else if (mode === 'falling') {
+    // Wide excited eyes looking down the drop + little "o" mouth.
+    drawEyes(ctx, ex, eyeR * 1.15, ey, 1.1);
+    ctx.beginPath();
+    ctx.arc(0, r * 0.34, r * 0.13, 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (mode === 'squash') {
+    // Puni! > < eyes + flat wobbly mouth.
+    for (const s of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(s * ex - eyeR * 1.2, ey - eyeR);
+      ctx.lineTo(s * ex + eyeR * 1.2, ey);
+      ctx.lineTo(s * ex - eyeR * 1.2, ey + eyeR);
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.moveTo(-r * 0.18, r * 0.38);
+    ctx.lineTo(r * 0.18, r * 0.38);
+    ctx.stroke();
+  } else if (mode === 'panic') {
+    // Cold sweat + shaking >﹏< face.
+    ctx.beginPath();
+    ctx.moveTo(-ex - eyeR, ey - eyeR * 2.3);
+    ctx.lineTo(-ex + eyeR * 0.6, ey - eyeR * 1.0);
+    ctx.moveTo(ex + eyeR, ey - eyeR * 2.3);
+    ctx.lineTo(ex - eyeR * 0.6, ey - eyeR * 1.0);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-r * 0.2, r * 0.44);
+    ctx.quadraticCurveTo(-r * 0.1, r * 0.36, 0, r * 0.44);
+    ctx.quadraticCurveTo(r * 0.1, r * 0.52, r * 0.2, r * 0.44);
+    ctx.stroke();
+    ctx.fillStyle = '#8fd0ff';
+    ctx.beginPath();
+    ctx.ellipse(r * 0.74, -r * 0.34, r * 0.09, r * 0.13, 0.2, 0, Math.PI * 2);
     ctx.fill();
   } else if (mode === 'worried') {
     ctx.beginPath();
@@ -142,24 +220,38 @@ function drawFace(ctx: CanvasRenderingContext2D, r: number, mode: FaceMode): voi
     ctx.ellipse(r * 0.74, -r * 0.34, r * 0.09, r * 0.13, 0.2, 0, Math.PI * 2);
     ctx.fill();
   } else {
-    for (const s of [-1, 1]) {
-      ctx.beginPath();
-      ctx.arc(s * ex, ey, eyeR, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(s * ex + eyeR * 0.35, ey - eyeR * 0.35, eyeR * 0.4, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.beginPath();
-      ctx.arc(s * ex - eyeR * 0.3, ey + eyeR * 0.3, eyeR * 0.2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#3a2a22';
-    }
-    ctx.beginPath();
-    ctx.arc(0, r * 0.28, r * 0.19, 0.15 * Math.PI, 0.85 * Math.PI);
-    ctx.stroke();
+    drawEyes(ctx, ex, eyeR, ey, 1);
+    // Mouth variety by stage: ω / ◡ / small smile.
+    const variant = ((stage % 3) + 3) % 3;
+    if (variant === 0) mouthFor(ctx, r, 'omega');
+    else if (variant === 1) mouthFor(ctx, r, 'smile');
+    else mouthFor(ctx, r, 'small');
   }
   ctx.restore();
+}
+
+function mouthFor(
+  ctx: CanvasRenderingContext2D,
+  r: number,
+  kind: 'omega' | 'smile' | 'small',
+): void {
+  const y = r * 0.3;
+  if (kind === 'omega') {
+    ctx.beginPath();
+    ctx.arc(-r * 0.09, y, r * 0.1, 0.2 * Math.PI, 0.9 * Math.PI);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(r * 0.09, y, r * 0.1, 0.1 * Math.PI, 0.8 * Math.PI);
+    ctx.stroke();
+  } else if (kind === 'smile') {
+    ctx.beginPath();
+    ctx.arc(0, r * 0.26, r * 0.19, 0.15 * Math.PI, 0.85 * Math.PI);
+    ctx.stroke();
+  } else {
+    ctx.beginPath();
+    ctx.arc(0, r * 0.32, r * 0.12, 0.2 * Math.PI, 0.8 * Math.PI);
+    ctx.stroke();
+  }
 }
 
 function sparkles(ctx: CanvasRenderingContext2D, r: number): void {
@@ -442,8 +534,131 @@ export function drawFruit(
   }
 
   gloss(ctx, r);
-  drawFace(ctx, r, faceMode);
+  drawFace(ctx, r, faceMode, stage);
   if (faceMode === 'happy') sparkles(ctx, r);
+  ctx.restore();
+}
+
+export interface MascotState {
+  /** Blink while true. */
+  blink: boolean;
+  /** Squash `> ◡ <` moment right after a drop. */
+  squeezed: boolean;
+  /** 0..1 breathing phase (slow drift). */
+  breath: number;
+  /** -1..1 horizontal gaze (looks toward the drop lane). */
+  gazeX: number;
+  /** Excited while a fruit is falling. */
+  excited: boolean;
+}
+
+/**
+ * Fluffy cloud-fairy dropper mascot. Drawn centered on origin, sized
+ * relative to fruit radius `r`. Pure canvas, no images.
+ */
+export function drawCloudMascot(
+  ctx: CanvasRenderingContext2D,
+  r: number,
+  s: MascotState,
+): void {
+  const w = r * 1.7;
+  const h = r * 0.72;
+  const bob = Math.sin(s.breath * Math.PI * 2) * r * 0.06;
+  ctx.save();
+  ctx.translate(0, bob);
+  // Soft drop shadow.
+  ctx.save();
+  ctx.fillStyle = 'rgba(124,79,40,0.12)';
+  ctx.beginPath();
+  ctx.ellipse(0, h * 0.85, w * 0.85, h * 0.22, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // Fluffy cloud body: four overlapping puffs, white with warm outline.
+  const puff = (x: number, y: number, rx: number, ry: number) => {
+    ctx.beginPath();
+    ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  };
+  ctx.fillStyle = '#ffffff';
+  ctx.strokeStyle = '#f0dcb0';
+  ctx.lineWidth = Math.max(1.5, r * 0.045);
+  ctx.lineJoin = 'round';
+  // Slight squash when squeezed.
+  const sq = s.squeezed ? 0.78 : 1;
+  ctx.save();
+  ctx.scale(1 + (1 - sq) * 0.5, sq);
+  puff(-w * 0.55, h * 0.1, w * 0.42, h * 0.55);
+  puff(w * 0.55, h * 0.1, w * 0.42, h * 0.55);
+  puff(0, h * 0.18, w * 0.78, h * 0.62);
+  puff(-w * 0.28, -h * 0.18, w * 0.4, h * 0.55);
+  puff(w * 0.28, -h * 0.18, w * 0.4, h * 0.55);
+  puff(0, -h * 0.3, w * 0.42, h * 0.5);
+  ctx.restore();
+
+  // Rosy cheeks.
+  ctx.fillStyle = 'rgba(255,150,150,0.55)';
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.ellipse(side * w * 0.5, h * 0.18, w * 0.14, h * 0.16, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Face: big round eyes with two catchlights, gaze follows the lane.
+  const ey = -h * 0.02;
+  const ex = w * 0.26;
+  const eyeR = Math.max(2, r * 0.09) * (s.excited ? 1.15 : 1);
+  ctx.lineWidth = Math.max(1.4, r * 0.05);
+  ctx.strokeStyle = '#3a2a22';
+  ctx.fillStyle = '#3a2a22';
+  if (s.squeezed) {
+    // `> ◡ <` squeezed grin.
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(side * ex - eyeR * 1.3, ey - eyeR);
+      ctx.lineTo(side * ex + eyeR * 1.3, ey);
+      ctx.lineTo(side * ex - eyeR * 1.3, ey + eyeR);
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.arc(0, h * 0.2, w * 0.1, 0, Math.PI);
+    ctx.stroke();
+  } else if (s.blink) {
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(side * ex - eyeR * 1.2, ey);
+      ctx.lineTo(side * ex + eyeR * 1.2, ey);
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.arc(0, h * 0.16, w * 0.1, 0.15 * Math.PI, 0.85 * Math.PI);
+    ctx.stroke();
+  } else {
+    for (const side of [-1, 1]) {
+      const gx = side * ex + s.gazeX * eyeR * 0.5;
+      ctx.beginPath();
+      ctx.arc(gx, ey + (s.excited ? eyeR * 0.25 : 0), eyeR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(gx + eyeR * 0.4, ey + (s.excited ? eyeR * 0.25 : 0) - eyeR * 0.4, eyeR * 0.42, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(gx - eyeR * 0.3, ey + (s.excited ? eyeR * 0.25 : 0) + eyeR * 0.35, eyeR * 0.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#3a2a22';
+    }
+    if (s.excited) {
+      ctx.beginPath();
+      ctx.arc(0, h * 0.26, w * 0.08, 0, Math.PI * 2);
+      ctx.stroke();
+    } else {
+      ctx.beginPath();
+      ctx.arc(0, h * 0.14, w * 0.12, 0.15 * Math.PI, 0.85 * Math.PI);
+      ctx.stroke();
+    }
+  }
   ctx.restore();
 }
 

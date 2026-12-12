@@ -24,17 +24,24 @@ export const BASE_POINTS: readonly number[] = [
 ];
 
 export const WATERMELON_PAIR_BONUS = 1000;
-export const COMBO_WINDOW_MS = 1200;
-export const DROPCoolDOWN_MS = 450;
+/** Chain window: merges within this time extend the combo streak. */
+export const COMBO_WINDOW_MS = 1500;
+/** Faster tempo: drops every ~260ms. */
+export const DROPCoolDOWN_MS = 260;
 export const OVERFLOW_GRACE_MS = 1500;
-export const OVERFLOW_LIMIT_MS = 2500;
+/** Tighter danger countdown (2.0s of settled overflow). */
+export const OVERFLOW_LIMIT_MS = 2000;
+/** Gravity multiplier: snappier falls (~+25%). */
+export const GRAVITY_Y = 1.25;
+/** Combo at which fever effects (aura, shake, bonus) kick in. */
+export const FEVER_COMBO = 3;
 
 /** Drop table: only stages 0..4 appear. Weights sum to 100. */
-export const SPAWN_WEIGHTS: readonly number[] = [22, 22, 20, 18, 18];
+export const SPAWN_WEIGHTS: readonly number[] = [24, 22, 20, 18, 16];
 
-/** Radius (world units) of each stage. */
+/** Radius (world units) of each stage (~+12% presence vs the old board). */
 export const RADII: readonly number[] = [
-  16, 20, 25, 30, 35, 40, 47, 54, 63, 74, 88,
+  18, 22, 28, 34, 39, 45, 53, 60, 71, 83, 99,
 ];
 
 export function nextStage(stage: number): number {
@@ -72,7 +79,15 @@ export function nextInputType(current: string): string {
 
 export function mergePoints(newStage: number, combo: number): number {
   const base = BASE_POINTS[Math.max(0, Math.min(newStage, MAX_STAGE))] ?? 10;
-  return base * Math.max(1, combo);
+  const chained = base * Math.max(1, combo);
+  // Fever bonus: from 3 chains on, every extra chain pays an extra base.
+  const fever = combo >= FEVER_COMBO ? base * (combo - FEVER_COMBO + 1) : 0;
+  return chained + fever;
+}
+
+/** True once the combo reaches fever level. */
+export function isFever(combo: number): boolean {
+  return combo >= FEVER_COMBO;
 }
 
 /**
@@ -88,6 +103,57 @@ export function nextCombo(
     return prevCombo + 1;
   }
   return 1;
+}
+
+/** Escalating celebration label for the current chain count. */
+export function comboLabel(combo: number): string {
+  if (combo >= 5) return `${combo} CHAIN! FEVER!!`;
+  if (combo === 4) return '4 CHAIN! EXCELLENT!';
+  if (combo === 3) return '3 CHAIN! GREAT!';
+  if (combo === 2) return '2 CHAIN!';
+  return '';
+}
+
+/** Hit-stop freeze (ms) for a merge that creates `newStage`; 0 = none. */
+export function hitStopMs(newStage: number): number {
+  if (newStage >= 10) return 75;
+  if (newStage === 9) return 60;
+  if (newStage >= 7) return 40;
+  if (newStage >= 5) return 25;
+  return 0;
+}
+
+export interface RankInfo {
+  title: string;
+  stars: number;
+}
+
+/** Cute result rank title + 1..5 star count for a best stage. */
+export function rankFor(maxStage: number): RankInfo {
+  const stage = Math.max(0, Math.min(MAX_STAGE, maxStage));
+  const titles: readonly string[] = [
+    'さくらんぼ初心者 🍒',
+    'いちご摘み 🍓',
+    'ぶどう採り 🍇',
+    'デコポン名人 🍊',
+    'かき熟人 🌰',
+    'りんご名人 🍎',
+    'なし職人 🍐',
+    'もぎたて名手 🍑',
+    'パイン名人 🍍',
+    'メロン名人 🍈',
+    'スイカマスター 🍉',
+  ];
+  const stars = Math.max(1, Math.min(5, 1 + Math.floor(stage / 2)));
+  return { title: titles[stage] ?? titles[0], stars };
+}
+
+/** Celebration banner text for a high-tier birth ('' = none). */
+export function birthBanner(newStage: number): string {
+  if (newStage >= 10) return 'スイカ誕生！！';
+  if (newStage === 9) return 'メロン進化！';
+  if (newStage === 8) return 'パイン誕生！';
+  return '';
 }
 
 /** Pick a spawn stage in 0..4 using weights. rand() must return [0,1). */

@@ -1,6 +1,7 @@
 // Suika game engine: Matter.js physics, merging, expressions, effects.
 // Physics advances on a fixed 60 Hz accumulator so 60/120/144 Hz
 // displays produce identical behavior. Rendering is HiDPI aware.
+// Juice: hit-stop freezes physics only (particles keep flying).
 
 import Matter from 'matter-js';
 import {
@@ -8,7 +9,13 @@ import {
   DROPCoolDOWN_MS,
   OVERFLOW_LIMIT_MS,
   WATERMELON_PAIR_BONUS,
+  GRAVITY_Y,
+  COMBO_WINDOW_MS,
   canMerge,
+  comboLabel,
+  birthBanner,
+  hitStopMs,
+  isFever,
   isGraceFresh,
   mergePoints,
   nextCombo,
@@ -17,7 +24,7 @@ import {
   resetStats,
   shouldGameOver,
 } from './game-logic';
-import { drawFruit, type FaceMode } from './fruits';
+import { drawCloudMascot, drawFruit, type FaceMode } from './fruits';
 import type { SoundEngine } from './sound';
 
 export const WORLD_W = 480;
@@ -27,6 +34,7 @@ const SPAWN_Y = 72;
 const WALL = 24;
 const STEP_MS = 1000 / 60;
 const MAX_FRAME_MS = 100;
+const SUNBURST_MS = 1300;
 
 interface FruitData {
   stage: number;
@@ -40,6 +48,8 @@ interface FruitData {
   removed: boolean;
 }
 
+type ParticleKind = 'dot' | 'juice' | 'star' | 'heart' | 'confetti';
+
 interface Particle {
   x: number;
   y: number;
@@ -49,9 +59,25 @@ interface Particle {
   maxLife: number;
   color: string;
   size: number;
-  confetti: boolean;
+  kind: ParticleKind;
   angle: number;
   va: number;
+}
+
+interface Ring {
+  x: number;
+  y: number;
+  r0: number;
+  r1: number;
+  life: number;
+  maxLife: number;
+  color: string;
+}
+
+interface Sunburst {
+  x: number;
+  y: number;
+  bornAt: number;
 }
 
 interface FloatText {
@@ -60,12 +86,15 @@ interface FloatText {
   text: string;
   life: number;
   maxLife: number;
+  size: number;
+  color: string;
 }
 
 export interface GameCallbacks {
   onScore(score: number): void;
   onMaxStage(stage: number): void;
   onDrop(): void;
+  onCelebration(text: string): void;
   onGameOver(result: {
     score: number;
     maxStage: number;
@@ -81,6 +110,8 @@ export class Game {
   private engine: Matter.Engine;
   private fruits: Matter.Body[] = [];
   private particles: Particle[] = [];
+  private rings: Ring[] = [];
+  private sunbursts: Sunburst[] = [];
   private texts: FloatText[] = [];
   private pending: Array<[Matter.Body, Matter.Body]> = [];
   private nextId = 1;
@@ -90,6 +121,11 @@ export class Game {
   private scale = 1;
   private ox = 0;
   private oy = 0;
+  private hitStopUntil = 0;
+  private shakeUntil = 0;
+  private shakeMag = 0;
+  private lastLandSoundAt = 0;
+  private lastGaze = WORLD_W / 2;
 
   running = false;
   gameOver = false;
@@ -114,21 +150,76 @@ export class Game {
     this.sound = sound;
     this.cb = cb;
     this.engine = Matter.Engine.create({
-      gravity: { x: 0, y: 1, scale: 0.001 },
+      gravity: { x: 0, y: GRAVITY_Y, scale: 0.001 },
     });
     this.engine.positionIterations = 8;
     this.engine.velocityIterations = 6;
-    Matter.Events.on(this.engine, 'collisionStart', (e) => {
-      for (const pair of e.pairs) {
-        const a = pair.bodyA;
-        const b = pair.bodyB;
-        if (a.label === 'fruit' && b.label === 'fruit') {
-          this.pending.push([a, b]);
-        }
-      }
-    });
+    Matter.Events.on(this.engine, 'collisionStart', (e) => this.onCollisions(e));
     this.reset();
     this.resize();
+  }
+
+  private buzz(pattern: number | number[]): void {
+    if (this.sound.muted) return;
+    try {
+      if ('vibrate' in navigator) {
+        navigator.vibrate(pattern as number | number[]);
+      }
+    } catch {
+      /* vibration unavailable */
+    }
+  }
+
+  private onCollisions(e: Matter.IEventCollision<Matter.Engine>): void {
+    for (const pair of e.pairs) {
+      const a = pair.bodyA;
+      const b = pair.bodyB;
+      if (a.label === 'fruit' && b.label === 'fruit') {
+        this.pending.push([a, b]);
+      }
+      // Landing squash + soft thump for fast impacts (throttled).
+      for (const [fruit, other] of [
+        [a, b],
+        [b, a],
+      ] as Array<[Matter.Body, Matter.Body]>) {
+        if (fruit.label !== 'fruit') continue;
+        if (other.label !== 'wall' && other.label !== 'fruit') continue;
+        const d = fruit.plugin.fruit as FruitData | undefined;
+        if (!d || d.dead || d.removed) continue;
+        const impact = fruit.speed;
+        if (impact > 2.2 && d.squashAt === 0) {
+          const now = performance.now();
+          d.squashAt = now;
+          const since = now - this.lastLandSoundAt;
+          if (since > 140 && !this.gameOver) {
+            this.lastLandSoundAt = now;
+            this.sound.land();
+            this.buzz([12]);
+          }
+          this.puff(fruit.position.x, d.stage >= 0 ? fruit.position.y + RADII[d.stage] * 0.7 : fruit.position.y);
+        }
+      }
+    }
+  }
+
+  private puff(x: number, y: number): void {
+    for (let i = 0; i < 5; i++) {
+      const a = Math.PI * (0.15 + Math.random() * 0.7);
+      const sp = 0.6 + Math.random() * 1.2;
+      this.particles.push({
+        x: x + (Math.random() - 0.5) * 18,
+        y,
+        vx: Math.cos(a) * sp,
+        vy: -Math.abs(Math.sin(a)) * sp * 0.5,
+        life: 0,
+        maxLife: 22 + Math.random() * 14,
+        color: 'rgba(250,240,210,0.9)',
+        size: 3 + Math.random() * 4,
+        kind: 'dot',
+        angle: Math.random() * Math.PI * 2,
+        va: 0,
+      });
+    }
   }
 
   reset(): void {
@@ -136,6 +227,8 @@ export class Game {
     this.fruits = [];
     this.pending = [];
     this.particles = [];
+    this.rings = [];
+    this.sunbursts = [];
     this.texts = [];
     const fresh = resetStats();
     this.score = fresh.score;
@@ -146,6 +239,8 @@ export class Game {
     this.currentCombo = 0;
     this.lastMergeAt = null;
     this.acc = 0;
+    this.hitStopUntil = 0;
+    this.shakeUntil = 0;
     this.currentStage = pickSpawnStage();
     this.nextStage = pickSpawnStage();
     // Static container walls.
@@ -197,6 +292,14 @@ export class Game {
     );
   }
 
+  /** True while any fruit is falling fast (mascot excited state). */
+  private anyFalling(): boolean {
+    for (const f of this.fruits) {
+      if (f.velocity.y > 3.5) return true;
+    }
+    return false;
+  }
+
   drop(now: number): boolean {
     if (!this.canDrop(now)) return false;
     this.lastDropAt = now;
@@ -205,6 +308,7 @@ export class Game {
     this.currentStage = this.nextStage;
     this.nextStage = pickSpawnStage();
     this.spawnFruit(stage, this.dropX, SPAWN_Y, now, false);
+    this.buzz([15]);
     this.cb.onDrop();
     return true;
   }
@@ -219,9 +323,9 @@ export class Game {
     const r = RADII[stage];
     const body = Matter.Bodies.circle(x, y, r, {
       label: 'fruit',
-      friction: 0.4,
-      frictionStatic: 0.6,
-      restitution: 0.08,
+      friction: 0.3,
+      frictionStatic: 0.4,
+      restitution: 0.12,
       density: 0.001 + stage * 0.0004,
     });
     const data: FruitData = {
@@ -267,17 +371,19 @@ export class Game {
 
       if (stage >= 10) {
         // Double watermelon: both vanish in a celebration.
-        const bonus = WATERMELON_PAIR_BONUS + Math.max(0, this.maxCombo) * 0;
+        const bonus = WATERMELON_PAIR_BONUS;
         this.score += bonus;
         this.cb.onScore(this.score);
-        this.burst(mx, my, 70, true);
-        this.addText(mx, my, `+${bonus}`, 30);
+        this.burst(mx, my, 70, true, stage + 1);
+        this.ring(mx, my, 99 * 0.4, 99 * 1.6, '#ffd94d');
+        this.addText(mx, my, `+${bonus}`, 30, 1, '#8a4b16');
+        this.hitStopUntil = Math.max(this.hitStopUntil, now + hitStopMs(10));
         this.sound.watermelon();
-        // Gentle pop so the pile settles.
+        this.buzz([40, 40, 40, 40, 80]);
         this.popNeighbors(mx, my, 0.6);
       } else {
         const ns = nextStage(stage);
-        const combo = nextCombo(this.maxCombo > 0 ? this.currentCombo : 0, now, this.lastMergeAt);
+        const combo = nextCombo(this.currentCombo, now, this.lastMergeAt);
         this.currentCombo = combo;
         this.maxCombo = Math.max(this.maxCombo, combo);
         this.lastMergeAt = now;
@@ -288,16 +394,74 @@ export class Game {
         const d = (a.position.x - b.position.x) || 1;
         Matter.Body.setVelocity(body, { x: Math.sign(d) * 0.6, y: 0.4 });
         (body.plugin.fruit as FruitData).happyUntil = now + 1600;
-        this.burst(mx, my, 10 + ns * 2, false);
-        this.addText(mx, my, combo > 1 ? `${pts} x${combo}` : `+${pts}`, 16 + ns);
+        this.burst(mx, my, 12 + ns * 3, ns >= 8 || combo >= 3, ns);
+        this.ring(mx, my, RADII[ns] * 0.4, RADII[ns] * 1.7, this.fruitColor(ns));
+        // Hit-stop for big evolutions; physics freezes, visuals keep flying.
+        const hs = hitStopMs(ns);
+        if (hs > 0) {
+          this.hitStopUntil = Math.max(this.hitStopUntil, now + hs);
+        }
+        // Fever shake gets stronger with the chain count.
+        if (combo >= 3) {
+          this.shakeMag = Math.min(3 + combo, 8);
+          this.shakeUntil = now + 260 + combo * 30;
+          this.buzz([22, 35, 22, 35, 50]);
+        } else {
+          this.buzz([18 + ns * 3]);
+        }
+        // Combo popup: bigger, rainbow-bouncing with the chain count.
+        // Long chain labels are capped so they fit the board width.
+        const label = comboLabel(combo);
+        if (label) {
+          const cap = Math.min(17 + ns + Math.min(combo, 5) * 3, 26);
+          this.addText(mx, my - 26, label, cap, combo, this.comboColor(combo));
+        } else {
+          this.addText(mx, my, `+${pts}`, 16 + ns, 1, '#8a4b16');
+        }
+        if (combo > 1) {
+          this.addText(mx, my + 18, `${pts} pts`, 14, combo, '#b8860b');
+        }
+        // Sunburst halo + side confetti for pineapple / melon / watermelon.
+        if (ns >= 8) {
+          this.sunbursts.push({ x: mx, y: my, bornAt: now });
+        }
+        if (ns >= 8 || combo >= 3) {
+          this.confettiStorm(ns >= 8 ? 46 : 22);
+          const banner = birthBanner(ns);
+          if (banner) this.cb.onCelebration(banner);
+        }
         this.popNeighbors(mx, my, 0.12 + ns * 0.012);
         this.sound.merge(ns, combo);
       }
     }
   }
 
+  private fruitColor(stage: number): string {
+    const table = [
+      '#f2576e', '#ff7a6e', '#a678dd', '#ffa53a', '#ff8a4a',
+      '#f04949', '#dbe87e', '#ff9a8a', '#ffd23e', '#b7e691', '#47b65a',
+    ];
+    return table[Math.max(0, Math.min(10, stage))] ?? '#ffd94d';
+  }
+
+  private comboColor(combo: number): string {
+    if (combo >= 5) return '#e0318f';
+    if (combo === 4) return '#7b2d8e';
+    if (combo === 3) return '#c4622d';
+    return '#8a4b16';
+  }
+
   private currentCombo = 0;
   private lastMergeAt: number | null = null;
+
+  /** Fever is active while a chain streak of 3+ is still warm. */
+  isFeverActive(now: number): boolean {
+    return (
+      isFever(this.currentCombo) &&
+      this.lastMergeAt !== null &&
+      now - this.lastMergeAt <= COMBO_WINDOW_MS
+    );
+  }
 
   private popNeighbors(x: number, y: number, strength: number): void {
     for (const f of this.fruits) {
@@ -315,11 +479,28 @@ export class Game {
     }
   }
 
-  private burst(x: number, y: number, n: number, confetti: boolean): void {
+  /** Layered merge burst: juice drops + star/heart sparkles + confetti. */
+  private burst(x: number, y: number, n: number, confetti: boolean, stage: number): void {
     const colors = ['#ffd94d', '#ff8fa3', '#7bd88a', '#8fd0ff', '#c79bf2'];
+    const juice = this.fruitColor(Math.max(0, Math.min(10, stage)));
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2;
       const sp = confetti ? 2 + Math.random() * 6 : 1 + Math.random() * 2.5;
+      const roll = Math.random();
+      let kind: ParticleKind = 'dot';
+      let color = colors[(Math.random() * colors.length) | 0];
+      if (roll < 0.28) {
+        kind = 'juice';
+        color = juice;
+      } else if (roll < 0.48) {
+        kind = 'star';
+        color = '#ffd94d';
+      } else if (roll < 0.6 && (confetti || stage >= 5)) {
+        kind = 'heart';
+        color = '#ff8fa3';
+      } else if (confetti) {
+        kind = 'confetti';
+      }
       this.particles.push({
         x,
         y,
@@ -327,18 +508,52 @@ export class Game {
         vy: Math.sin(a) * sp - 2,
         life: 0,
         maxLife: confetti ? 90 + Math.random() * 60 : 30 + Math.random() * 20,
-        color: colors[(Math.random() * colors.length) | 0],
+        color,
         size: confetti ? 4 + Math.random() * 6 : 3 + Math.random() * 3,
-        confetti,
+        kind,
         angle: Math.random() * Math.PI * 2,
         va: (Math.random() - 0.5) * 0.3,
       });
     }
   }
 
-  private addText(x: number, y: number, text: string, size: number): void {
-    this.texts.push({ x, y, text, life: 0, maxLife: 55 });
-    (this as unknown as { lastTextSize: number }).lastTextSize = size;
+  /** Side confetti cannons for big births and fever chains. */
+  private confettiStorm(n: number): void {
+    const colors = ['#ffd94d', '#ff8fa3', '#7bd88a', '#8fd0ff', '#c79bf2', '#fff3c4'];
+    for (let i = 0; i < n; i++) {
+      const left = i % 2 === 0;
+      this.particles.push({
+        x: left ? 8 : WORLD_W - 8,
+        y: 40 + Math.random() * 120,
+        vx: (left ? 1 : -1) * (1.5 + Math.random() * 3.5),
+        vy: 1 + Math.random() * 2,
+        life: 0,
+        maxLife: 80 + Math.random() * 70,
+        color: colors[(Math.random() * colors.length) | 0],
+        size: 4 + Math.random() * 6,
+        kind: 'confetti',
+        angle: Math.random() * Math.PI * 2,
+        va: (Math.random() - 0.5) * 0.35,
+      });
+    }
+  }
+
+  private ring(x: number, y: number, r0: number, r1: number, color: string): void {
+    this.rings.push({ x, y, r0, r1, life: 0, maxLife: 30, color });
+    if (this.rings.length > 12) this.rings.shift();
+  }
+
+  private addText(x: number, y: number, text: string, size: number, combo: number, color: string): void {
+    const scale = 1 + Math.min(combo - 1, 4) * 0.15;
+    this.texts.push({
+      x,
+      y,
+      text,
+      life: 0,
+      maxLife: 55,
+      size: Math.round(size * scale),
+      color,
+    });
   }
 
   private updateDanger(dt: number, now: number): void {
@@ -358,7 +573,7 @@ export class Game {
     }
     if (over) {
       this.overflowMs += dt;
-      if (now - this.lastTickAt >= 500) {
+      if (now - this.lastTickAt >= 400) {
         this.lastTickAt = now;
         this.sound.tick();
       }
@@ -376,24 +591,32 @@ export class Game {
     }
   }
 
-  /** Advance one fixed step. Returns true while the game continues. */
+  /** Advance one fixed step. */
   private step(dtMs: number, now: number): void {
     Matter.Engine.update(this.engine, dtMs);
     this.resolveMerges(now);
     this.updateDanger(dtMs, now);
+  }
+
+  /** Particles, rings and texts keep moving even during hit-stop. */
+  private stepFx(): void {
     for (const p of this.particles) {
       p.life += 1;
       p.x += p.vx;
       p.y += p.vy;
-      p.vy += p.confetti ? 0.12 : 0.08;
+      p.vy += p.kind === 'confetti' ? 0.12 : 0.08;
+      p.vx *= 0.99;
       p.angle += p.va;
     }
     this.particles = this.particles.filter((p) => p.life < p.maxLife);
+    for (const r of this.rings) r.life += 1;
+    this.rings = this.rings.filter((r) => r.life < r.maxLife);
     for (const t of this.texts) {
       t.life += 1;
       t.y -= 0.9;
     }
     this.texts = this.texts.filter((t) => t.life < t.maxLife);
+    this.sunbursts = this.sunbursts.filter((s) => performance.now() - s.bornAt < SUNBURST_MS);
   }
 
   /** One animation frame: accumulate physics, then draw. */
@@ -401,17 +624,24 @@ export class Game {
     if (!this.running) return;
     const dt = Math.min(now - this.lastFrame, MAX_FRAME_MS);
     this.lastFrame = now;
+    const frozen = now < this.hitStopUntil;
     if (!this.gameOver) {
-      this.acc += dt;
-      while (this.acc >= STEP_MS) {
-        this.step(STEP_MS, now);
-        this.acc -= STEP_MS;
-        if (this.gameOver) {
-          this.acc = 0;
-          break;
+      if (frozen) {
+        // Hit-stop: drop accumulated time so physics does not burst after.
+        this.acc = 0;
+      } else {
+        this.acc += dt;
+        while (this.acc >= STEP_MS) {
+          this.step(STEP_MS, now);
+          this.acc -= STEP_MS;
+          if (this.gameOver) {
+            this.acc = 0;
+            break;
+          }
         }
       }
     }
+    this.stepFx();
     this.render(now);
     this.raf = requestAnimationFrame((t) => this.frame(t));
   }
@@ -428,9 +658,14 @@ export class Game {
     cancelAnimationFrame(this.raf);
   }
 
-  private faceFor(d: FruitData, y: number, now: number): FaceMode {
+  private faceFor(d: FruitData, body: Matter.Body, now: number): FaceMode {
     if (now < d.happyUntil) return 'happy';
-    if (this.overflowMs > 0 || y < DANGER_Y + 50) return 'worried';
+    if (this.overflowMs > 0 && body.position.y - RADII[d.stage] < DANGER_Y + 30) {
+      return 'panic';
+    }
+    if (d.squashAt > 0 && now - d.squashAt < 300) return 'squash';
+    if (body.velocity.y > 3.5) return 'falling';
+    if (body.position.y < DANGER_Y + 50 && this.overflowMs === 0) return 'worried';
     if (now >= d.nextBlinkAt) d.nextBlinkAt = now + 2000 + Math.random() * 3500;
     if (now >= d.nextBlinkAt - 130 && Math.random() < 0.1) {
       d.blinkUntil = now + 130;
@@ -450,34 +685,93 @@ export class Game {
     return [1 + 0.28 * s, 1 - 0.22 * s];
   }
 
-  private render(now: number): void {
-    const ctx = this.ctx;
-    const rect = this.canvas.getBoundingClientRect();
-    ctx.clearRect(0, 0, rect.width, rect.height);
-    ctx.save();
-    ctx.translate(this.ox, this.oy);
-    ctx.scale(this.scale, this.scale);
+  private roundRect(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    r: number,
+  ): void {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
 
-    // Background: warm cream wall.
+  private drawBackground(ctx: CanvasRenderingContext2D): void {
+    // Warm cream base.
     const bg = ctx.createLinearGradient(0, 0, 0, WORLD_H);
     bg.addColorStop(0, '#fdf3d8');
-    bg.addColorStop(1, '#f5dfa8');
+    bg.addColorStop(1, '#f7e3b0');
     ctx.fillStyle = bg;
     ctx.fillRect(WALL, 0, WORLD_W - WALL * 2, WORLD_H);
+    // Soft polka dots.
+    ctx.save();
+    ctx.fillStyle = 'rgba(232,213,168,0.35)';
+    for (let y = 30; y < WORLD_H; y += 56) {
+      for (let x = WALL + 28; x < WORLD_W - WALL - 10; x += 56) {
+        const off = (Math.floor(y / 56) % 2) * 28;
+        ctx.beginPath();
+        ctx.arc(x + off, y, 5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    // Faint gingham check.
+    ctx.fillStyle = 'rgba(255,150,150,0.05)';
+    for (let x = WALL; x < WORLD_W - WALL; x += 48) {
+      ctx.fillRect(x, 0, 24, WORLD_H);
+    }
+    ctx.restore();
+    // Garland across the top (tasteful, small triangles + leaves).
+    ctx.save();
+    const garlandY = 10;
+    const cols = ['#ff9aa8', '#ffd94d', '#8fd0ff', '#9ae6a0', '#ffc46b'];
+    for (let i = 0; i < 11; i++) {
+      const gx = WALL + 18 + i * ((WORLD_W - WALL * 2 - 36) / 10);
+      ctx.fillStyle = cols[i % cols.length];
+      ctx.beginPath();
+      ctx.moveTo(gx - 8, garlandY);
+      ctx.lineTo(gx + 8, garlandY);
+      ctx.lineTo(gx, garlandY + 16);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.strokeStyle = 'rgba(124,79,40,0.5)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(WALL + 10, garlandY);
+    ctx.lineTo(WORLD_W - WALL - 10, garlandY);
+    ctx.stroke();
+    ctx.restore();
+  }
 
-    // Wooden container.
+  private drawBox(ctx: CanvasRenderingContext2D, fever: boolean, now: number): void {
+    // Wooden container with rounded, candy-parlor feel.
+    ctx.save();
+    if (fever) {
+      const glow = 10 + Math.sin(now / 160) * 3;
+      ctx.shadowColor = `hsla(${(now / 40) % 360}, 90%, 65%, 0.85)`;
+      ctx.shadowBlur = glow + 8;
+    }
     const wood = ctx.createLinearGradient(0, 0, WALL, 0);
-    wood.addColorStop(0, '#8a5a2e');
-    wood.addColorStop(0.5, '#a9713a');
-    wood.addColorStop(1, '#7c4f28');
+    wood.addColorStop(0, '#9a6834');
+    wood.addColorStop(0.5, '#b88347');
+    wood.addColorStop(1, '#8a5a2e');
     ctx.fillStyle = wood;
-    ctx.fillRect(0, 0, WALL, WORLD_H);
-    ctx.fillRect(WORLD_W - WALL, 0, WALL, WORLD_H);
+    this.roundRect(ctx, 0, 0, WALL, WORLD_H, 10);
+    ctx.fill();
+    this.roundRect(ctx, WORLD_W - WALL, 0, WALL, WORLD_H, 10);
+    ctx.fill();
     const floor = ctx.createLinearGradient(0, WORLD_H - WALL, 0, WORLD_H);
-    floor.addColorStop(0, '#a9713a');
-    floor.addColorStop(1, '#7c4f28');
+    floor.addColorStop(0, '#b88347');
+    floor.addColorStop(1, '#8a5a2e');
     ctx.fillStyle = floor;
     ctx.fillRect(0, WORLD_H - WALL, WORLD_W, WALL);
+    ctx.restore();
     // Wood grain lines.
     ctx.strokeStyle = 'rgba(90,56,24,0.35)';
     ctx.lineWidth = 2;
@@ -495,8 +789,7 @@ export class Game {
     sheen.addColorStop(1, 'rgba(255,255,255,0)');
     ctx.fillStyle = sheen;
     ctx.fillRect(WALL, 0, 120, WORLD_H);
-
-    // Brass rivets at the four corners.
+    // Brass rivets.
     const rivets: Array<[number, number]> = [
       [WALL / 2, 34],
       [WORLD_W - WALL / 2, 34],
@@ -516,6 +809,100 @@ export class Game {
       ctx.lineWidth = 1;
       ctx.stroke();
     }
+  }
+
+  private drawSunburst(ctx: CanvasRenderingContext2D, s: Sunburst, now: number): void {
+    const age = now - s.bornAt;
+    const fade = 1 - age / SUNBURST_MS;
+    if (fade <= 0) return;
+    const rot = now / 600;
+    ctx.save();
+    ctx.globalAlpha = fade * 0.5;
+    ctx.translate(s.x, s.y);
+    ctx.rotate(rot);
+    ctx.fillStyle = '#ffe27a';
+    for (let i = 0; i < 12; i++) {
+      ctx.save();
+      ctx.rotate((i / 12) * Math.PI * 2);
+      ctx.beginPath();
+      ctx.moveTo(0, -30);
+      ctx.lineTo(16, -170);
+      ctx.lineTo(-16, -170);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  private drawParticle(ctx: CanvasRenderingContext2D, p: Particle): void {
+    const alpha = Math.max(0, 1 - p.life / p.maxLife);
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(p.x, p.y);
+    ctx.rotate(p.angle);
+    ctx.fillStyle = p.color;
+    if (p.kind === 'confetti') {
+      ctx.fillRect(-p.size / 2, -p.size / 4, p.size, p.size / 2);
+    } else if (p.kind === 'star') {
+      const w = p.size * 0.8;
+      ctx.beginPath();
+      ctx.moveTo(0, -w);
+      ctx.quadraticCurveTo(0, 0, w, 0);
+      ctx.quadraticCurveTo(0, 0, 0, w);
+      ctx.quadraticCurveTo(0, 0, -w, 0);
+      ctx.quadraticCurveTo(0, 0, 0, -w);
+      ctx.fill();
+    } else if (p.kind === 'heart') {
+      const w = p.size * 0.75;
+      ctx.beginPath();
+      ctx.moveTo(0, w * 0.8);
+      ctx.bezierCurveTo(-w * 1.2, 0, -w * 0.6, -w, 0, -w * 0.35);
+      ctx.bezierCurveTo(w * 0.6, -w, w * 1.2, 0, 0, w * 0.8);
+      ctx.fill();
+    } else {
+      ctx.beginPath();
+      ctx.arc(0, 0, p.size / 2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  private landingTargetY(): number {
+    const r = RADII[this.currentStage];
+    let top = WORLD_H - WALL;
+    for (const f of this.fruits) {
+      const fr = RADII[(f.plugin.fruit as FruitData).stage];
+      if (Math.abs(f.position.x - this.dropX) < (fr + r) * 0.75) {
+        top = Math.min(top, f.position.y - fr);
+      }
+    }
+    return top - r;
+  }
+
+  private render(now: number): void {
+    const ctx = this.ctx;
+    const rect = this.canvas.getBoundingClientRect();
+    ctx.clearRect(0, 0, rect.width, rect.height);
+    ctx.save();
+    ctx.translate(this.ox, this.oy);
+    ctx.scale(this.scale, this.scale);
+
+    // Micro shake while fever chains fire.
+    if (now < this.shakeUntil) {
+      const m = this.shakeMag * (1 - (now - (this.shakeUntil - 260)) / 500);
+      ctx.translate(
+        (Math.random() - 0.5) * Math.max(0, m),
+        (Math.random() - 0.5) * Math.max(0, m),
+      );
+    }
+
+    const fever = this.isFeverActive(now);
+    this.drawBackground(ctx);
+    this.drawBox(ctx, fever, now);
+
+    // Sunburst halos behind big births.
+    for (const s of this.sunbursts) this.drawSunburst(ctx, s, now);
 
     // Danger line: coral-red dashed, red pulse above while counting down.
     const danger = this.overflowMs > 0;
@@ -538,14 +925,24 @@ export class Game {
       const frac = Math.min(1, this.overflowMs / OVERFLOW_LIMIT_MS);
       const remainSec = Math.max(0, (OVERFLOW_LIMIT_MS - this.overflowMs) / 1000);
       const count = Math.max(1, Math.ceil(remainSec));
+      // Heartbeat pulse: number swells twice per second.
+      const beat = 1 + 0.12 * Math.abs(Math.sin(now / 160));
       ctx.save();
+      ctx.translate(WORLD_W / 2, DANGER_Y - 46);
+      ctx.scale(beat, beat);
       ctx.textAlign = 'center';
-      ctx.font = 'bold 52px sans-serif';
+      ctx.font = 'bold 46px sans-serif';
       ctx.lineWidth = 8;
       ctx.strokeStyle = blinkOn ? '#7a1010' : '#e03131';
-      ctx.strokeText(String(count), WORLD_W / 2, DANGER_Y - 46);
+      ctx.strokeText(String(count), 0, 0);
       ctx.fillStyle = blinkOn ? '#ffd0d0' : '#ffffff';
-      ctx.fillText(String(count), WORLD_W / 2, DANGER_Y - 46);
+      ctx.fillText(String(count), 0, 0);
+      // Countdown progress ring around the number.
+      ctx.strokeStyle = '#e03131';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(0, -16, 34, -Math.PI / 2, -Math.PI / 2 + frac * Math.PI * 2);
+      ctx.stroke();
       ctx.restore();
       ctx.fillStyle = 'rgba(229,57,53,0.18)';
       ctx.fillRect(WALL, DANGER_Y - 26, WORLD_W - WALL * 2, 7);
@@ -560,17 +957,46 @@ export class Game {
       ctx.restore();
     }
 
-    // Drop guide line.
+    // Drop guide line + landing target ring.
     if (!this.gameOver) {
+      const r = RADII[this.currentStage];
       ctx.save();
       ctx.strokeStyle = 'rgba(124,79,40,0.45)';
       ctx.lineWidth = 2;
       ctx.setLineDash([4, 10]);
       ctx.beginPath();
-      ctx.moveTo(this.dropX, SPAWN_Y + RADII[this.currentStage] + 8);
+      ctx.moveTo(this.dropX, SPAWN_Y + r + 8);
       ctx.lineTo(this.dropX, WORLD_H - WALL);
       ctx.stroke();
       ctx.restore();
+      const ty = this.landingTargetY();
+      const pulse = 1 + Math.sin(now / 200) * 0.15;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(232,169,28,0.85)';
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([6, 5]);
+      ctx.beginPath();
+      ctx.ellipse(this.dropX, ty, r * pulse, r * 0.45 * pulse, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Speed lines behind fast-falling fruits.
+    for (const f of this.fruits) {
+      if (f.velocity.y > 4) {
+        const d = f.plugin.fruit as FruitData;
+        const r = RADII[d.stage];
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+        ctx.lineWidth = 2.5;
+        for (const off of [-0.5, 0, 0.5]) {
+          ctx.beginPath();
+          ctx.moveTo(f.position.x + off * r, f.position.y - r - 4);
+          ctx.lineTo(f.position.x + off * r, f.position.y - r - 18 - f.velocity.y * 3);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
     }
 
     // Fruits.
@@ -578,80 +1004,93 @@ export class Game {
       const d = f.plugin.fruit as FruitData;
       const r = RADII[d.stage];
       ctx.save();
-      ctx.translate(f.position.x, f.position.y);
+      let x = f.position.x;
+      let y = f.position.y;
+      // Tremble while in danger.
+      if (this.overflowMs > 0 && y - r < DANGER_Y + 30) {
+        x += (Math.random() - 0.5) * 3;
+        y += (Math.random() - 0.5) * 3;
+      }
+      ctx.translate(x, y);
       ctx.rotate(f.angle);
       const [sx, sy] = this.squashFor(d, now);
-      drawFruit(ctx, d.stage, r, this.faceFor(d, f.position.y, now), sx, sy);
+      drawFruit(ctx, d.stage, r, this.faceFor(d, f, now), sx, sy);
+      ctx.restore();
+    }
+
+    // Shockwave rings.
+    for (const ring of this.rings) {
+      const t = ring.life / ring.maxLife;
+      const r = ring.r0 + (ring.r1 - ring.r0) * (1 - (1 - t) * (1 - t));
+      ctx.save();
+      ctx.globalAlpha = (1 - t) * 0.85;
+      ctx.strokeStyle = ring.color;
+      ctx.lineWidth = 4 * (1 - t) + 1;
+      ctx.beginPath();
+      ctx.arc(ring.x, ring.y, r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+      ctx.lineWidth = 2 * (1 - t) + 0.5;
+      ctx.beginPath();
+      ctx.arc(ring.x, ring.y, r * 0.9, 0, Math.PI * 2);
+      ctx.stroke();
       ctx.restore();
     }
 
     // Particles.
-    for (const p of this.particles) {
-      const alpha = 1 - p.life / p.maxLife;
-      ctx.save();
-      ctx.globalAlpha = alpha;
-      ctx.translate(p.x, p.y);
-      ctx.rotate(p.angle);
-      ctx.fillStyle = p.color;
-      if (p.confetti) {
-        ctx.fillRect(-p.size / 2, -p.size / 4, p.size, p.size / 2);
-      } else {
-        ctx.beginPath();
-        ctx.arc(0, 0, p.size / 2, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.restore();
-    }
+    for (const p of this.particles) this.drawParticle(ctx, p);
 
-    // Floating score text.
+    // Floating score / combo text with pop scale, fitted to the board.
     for (const t of this.texts) {
-      const alpha = 1 - t.life / t.maxLife;
+      const alpha = Math.max(0, 1 - t.life / t.maxLife);
+      const pop = 1 + Math.max(0, 1 - t.life / 9) * 0.55;
+      const family = `"Zen Maru Gothic", "Hiragino Maru Gothic ProN", sans-serif`;
+      let size = t.size;
+      ctx.font = `bold ${size}px ${family}`;
+      const w = ctx.measureText(t.text).width * pop;
+      const maxW = WORLD_W - WALL * 2 - 16;
+      if (w > maxW) {
+        size = Math.max(12, Math.floor(size * (maxW / w)));
+        ctx.font = `bold ${size}px ${family}`;
+      }
+      // Keep the popup inside the board even for narrow merges.
+      const half = (ctx.measureText(t.text).width * pop) / 2;
+      const tx = Math.max(
+        WALL + half + 4,
+        Math.min(WORLD_W - WALL - half - 4, t.x),
+      );
       ctx.save();
       ctx.globalAlpha = alpha;
-      ctx.font = 'bold 18px sans-serif';
+      ctx.translate(tx, t.y);
+      ctx.scale(pop, pop);
       ctx.textAlign = 'center';
-      ctx.lineWidth = 4;
-      ctx.strokeStyle = 'rgba(255,255,255,0.9)';
-      ctx.strokeText(t.text, t.x, t.y);
-      ctx.fillStyle = '#8a4b16';
-      ctx.fillText(t.text, t.x, t.y);
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+      ctx.strokeText(t.text, 0, 0);
+      ctx.fillStyle = t.color;
+      ctx.fillText(t.text, 0, 0);
       ctx.restore();
     }
 
-    // Pending drop preview held by the mochi cloud mascot.
+    // Cloud mascot + held fruit.
     if (!this.gameOver) {
       const r = RADII[this.currentStage];
-      const cloudY = SPAWN_Y + r * 0.62;
+      const cloudY = SPAWN_Y + r * 0.45;
       const sinceDrop = now - this.mascotBounceAt;
-      let squash = [1, 1] as [number, number];
-      if (sinceDrop >= 0 && sinceDrop < 320) {
-        const s = Math.sin((sinceDrop / 320) * Math.PI);
-        squash = [1 + 0.22 * s, 1 - 0.28 * s];
-      }
+      const squeezed = sinceDrop >= 0 && sinceDrop < 300;
+      const blink = Math.floor((now / 2400) % 3) === 0 && now % 2400 > 2280;
+      const gazeRaw = (this.dropX - this.lastGaze) / 60;
+      this.lastGaze = this.dropX;
+      const gazeX = Math.max(-1, Math.min(1, gazeRaw));
       ctx.save();
       ctx.translate(this.dropX, cloudY);
-      ctx.scale(squash[0], squash[1]);
-      ctx.fillStyle = '#ffffff';
-      ctx.strokeStyle = '#e8d5a8';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.ellipse(0, 0, r * 1.35, r * 0.42, 0, 0, Math.PI * 2);
-      ctx.ellipse(-r * 0.85, -r * 0.1, r * 0.5, r * 0.34, 0, 0, Math.PI * 2);
-      ctx.ellipse(r * 0.85, -r * 0.1, r * 0.5, r * 0.34, 0, 0, Math.PI * 2);
-      ctx.ellipse(0, -r * 0.34, r * 0.62, r * 0.4, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      // Tiny cheerful face.
-      ctx.fillStyle = '#3a2a22';
-      for (const s of [-1, 1]) {
-        ctx.beginPath();
-        ctx.arc(s * r * 0.34, -r * 0.05, Math.max(1.5, r * 0.06), 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.beginPath();
-      ctx.arc(0, r * 0.06, r * 0.12, 0.15 * Math.PI, 0.85 * Math.PI);
-      ctx.strokeStyle = '#3a2a22';
-      ctx.stroke();
+      drawCloudMascot(ctx, r, {
+        blink,
+        squeezed,
+        breath: (now % 2400) / 2400,
+        gazeX,
+        excited: this.anyFalling(),
+      });
       ctx.restore();
       ctx.save();
       ctx.translate(this.dropX, SPAWN_Y);
