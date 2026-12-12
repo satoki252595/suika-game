@@ -25,6 +25,17 @@ import {
   resetStats,
   shouldGameOver,
   OVERFLOW_GRACE_MS,
+  FEVER_DURATION_MS,
+  FEVER_MAX_TOTAL_MS,
+  FEVER_SCORE_MULT,
+  addFeverGauge,
+  extendFeverEndsAt,
+  feverGaugeGain,
+  feverMultiplier,
+  feverRemainMs,
+  isFeverBlinking,
+  resetFever,
+  shouldStartFever,
 } from './game-logic';
 import type { FruitRef } from './game-logic';
 
@@ -259,6 +270,67 @@ describe('restart stats', () => {
     const b = resetStats();
     expect(a).toEqual(b);
     expect(a).not.toBe(b);
+  });
+});
+
+describe('fever gauge and FEVER TIME!', () => {
+  it('gains 10..26 percent by tier with a chain boost', () => {
+    expect(feverGaugeGain(0, 1)).toBe(10);
+    expect(feverGaugeGain(10, 5)).toBe(26);
+    expect(feverGaugeGain(3, 2)).toBeGreaterThan(feverGaugeGain(3, 1));
+    expect(feverGaugeGain(5, 1)).toBeGreaterThan(feverGaugeGain(2, 1));
+    for (let s = 0; s <= 10; s++) {
+      for (let c = 1; c <= 6; c++) {
+        const g = feverGaugeGain(s, c);
+        expect(g).toBeGreaterThanOrEqual(10);
+        expect(g).toBeLessThanOrEqual(26);
+      }
+    }
+  });
+
+  it('clamps the gauge to 0..100', () => {
+    expect(addFeverGauge(90, 26)).toBe(100);
+    expect(addFeverGauge(0, 10)).toBe(10);
+    expect(addFeverGauge(50, -100)).toBe(0);
+  });
+
+  it('starts fever on a full gauge or a 3+ chain', () => {
+    expect(shouldStartFever(100, 1)).toBe(true);
+    expect(shouldStartFever(0, 3)).toBe(true);
+    expect(shouldStartFever(99, 2)).toBe(false);
+    expect(shouldStartFever(0, 1)).toBe(false);
+  });
+
+  it('multiplies fever score by 1.5x on top of chain bonus', () => {
+    expect(FEVER_SCORE_MULT).toBe(1.5);
+    expect(feverMultiplier(true)).toBe(1.5);
+    expect(feverMultiplier(false)).toBe(1);
+    expect(mergePoints(5, 1, true)).toBe(Math.round(mergePoints(5, 1) * 1.5));
+    expect(mergePoints(5, 3, true)).toBe(Math.round(mergePoints(5, 3) * 1.5));
+    expect(mergePoints(5, 3, true)).toBeGreaterThan(mergePoints(5, 3));
+  });
+
+  it('extends chains by 1s but caps the window at 16s', () => {
+    const s = { ...resetFever(), active: true, startedAt: 0, endsAt: FEVER_DURATION_MS };
+    const once = extendFeverEndsAt(s, 5000);
+    expect(once).toBe(FEVER_DURATION_MS + 1000);
+    const late = { ...s, endsAt: FEVER_MAX_TOTAL_MS - 100 };
+    expect(extendFeverEndsAt(late, 15000)).toBe(FEVER_MAX_TOTAL_MS);
+    const capped = { ...s, endsAt: FEVER_MAX_TOTAL_MS };
+    expect(extendFeverEndsAt(capped, 15500)).toBe(FEVER_MAX_TOTAL_MS);
+  });
+
+  it('reports remaining time and the final blink window', () => {
+    const s = { ...resetFever(), active: true, startedAt: 1000, endsAt: 1000 + FEVER_DURATION_MS };
+    expect(feverRemainMs(s, 2000)).toBe(FEVER_DURATION_MS - 1000);
+    expect(feverRemainMs(resetFever(), 2000)).toBe(0);
+    expect(isFeverBlinking(s, s.endsAt - 2000)).toBe(true);
+    expect(isFeverBlinking(s, s.endsAt - 4000)).toBe(false);
+    expect(isFeverBlinking(resetFever(), 0)).toBe(false);
+  });
+
+  it('resets to an inactive zero state', () => {
+    expect(resetFever()).toEqual({ gauge: 0, active: false, startedAt: 0, endsAt: 0, score: 0 });
   });
 });
 

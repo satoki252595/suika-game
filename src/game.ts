@@ -11,18 +11,27 @@ import {
   WATERMELON_PAIR_BONUS,
   GRAVITY_Y,
   COMBO_WINDOW_MS,
+  FEVER_DURATION_MS,
+  addFeverGauge,
   canMerge,
   comboLabel,
   birthBanner,
+  extendFeverEndsAt,
+  feverGaugeGain,
+  feverRemainMs,
   hitStopMs,
   isFever,
+  isFeverBlinking,
   isGraceFresh,
   mergePoints,
   nextCombo,
   nextStage,
   pickSpawnStage,
   resetStats,
+  resetFever,
   shouldGameOver,
+  shouldStartFever,
+  type FeverState,
 } from './game-logic';
 import { drawCloudMascot, drawFruit, type FaceMode } from './fruits';
 import type { SoundEngine } from './sound';
@@ -102,6 +111,10 @@ export interface GameCallbacks {
     maxStage: number;
     maxCombo: number;
   }): void;
+  /** FEVER TIME! fired (gauge full or 3+ chain). */
+  onFeverStart(): void;
+  /** FEVER TIME! ended; carries the fever-window score total. */
+  onFeverEnd(feverScore: number): void;
 }
 
 export class Game {
@@ -139,6 +152,11 @@ export class Game {
   dropX = WORLD_W / 2;
   lastDropAt = -Infinity;
   overflowMs = 0;
+  /** FEVER TIME! state (gauge + active window + window score). */
+  fever: FeverState = resetFever();
+  /** Festival background blend 0..1 (lerped toward FEVER TIME!). */
+  feverBlend = 0;
+  private ambient: Array<{ x: number; y: number; vy: number; kind: 'dot' | 'star' | 'heart'; phase: number }> = [];
   private lastTickAt = -Infinity;
   private mascotBounceAt = -Infinity;
 
@@ -240,6 +258,9 @@ export class Game {
     this.gameOver = fresh.gameOver;
     this.currentCombo = 0;
     this.lastMergeAt = null;
+    this.fever = resetFever();
+    this.feverBlend = 0;
+    this.ambient = [];
     this.acc = 0;
     this.hitStopUntil = 0;
     this.shakeUntil = 0;
@@ -372,9 +393,11 @@ export class Game {
       db.removed = true;
 
       if (stage >= 10) {
-        // Double watermelon: both vanish in a celebration.
-        const bonus = WATERMELON_PAIR_BONUS;
+        // Double watermelon: both vanish in a celebration (1.5x in fever).
+        const feverLive = this.isFeverTimeActive(now);
+        const bonus = feverLive ? Math.round(WATERMELON_PAIR_BONUS * 1.5) : WATERMELON_PAIR_BONUS;
         this.score += bonus;
+        if (feverLive) this.fever.score += bonus;
         this.cb.onScore(this.score);
         this.burst(mx, my, 70, true, stage + 1);
         this.ring(mx, my, 99 * 0.4, 99 * 1.6, '#ffd94d');
@@ -389,15 +412,32 @@ export class Game {
         this.currentCombo = combo;
         this.maxCombo = Math.max(this.maxCombo, combo);
         this.lastMergeAt = now;
-        const pts = mergePoints(ns, combo);
+        // FEVER TIME! window: 1.5x score + window total for FEVER FINISH!.
+        const feverLive = this.isFeverTimeActive(now);
+        const pts = mergePoints(ns, combo, feverLive);
         this.score += pts;
+        if (feverLive) this.fever.score += pts;
         this.cb.onScore(this.score);
+        // Fever gauge: candy tiers build the meter; full gauge or a
+        // 3+ chain fires FEVER TIME!. Chains during fever extend it.
+        if (!feverLive) {
+          this.fever.gauge = addFeverGauge(this.fever.gauge, feverGaugeGain(ns, combo));
+          if (shouldStartFever(this.fever.gauge, combo)) this.startFever(now);
+        } else if (combo >= 2) {
+          this.fever.endsAt = extendFeverEndsAt(this.fever, now);
+        }
         const body = this.spawnFruit(ns, mx, my, now, true);
         const d = (a.position.x - b.position.x) || 1;
         Matter.Body.setVelocity(body, { x: Math.sign(d) * 0.6, y: 0.4 });
         (body.plugin.fruit as FruitData).happyUntil = now + 1600;
-        this.burst(mx, my, 12 + ns * 3, ns >= 8 || combo >= 3, ns);
-        this.ring(mx, my, RADII[ns] * 0.4, RADII[ns] * 1.7, this.fruitColor(ns));
+        this.burst(mx, my, Math.round((12 + ns * 3) * (feverLive ? 1.6 : 1)), ns >= 8 || combo >= 3 || feverLive, ns);
+        // Fever shockwave: double rainbow ring.
+        if (feverLive) {
+          this.ring(mx, my, RADII[ns] * 0.35, RADII[ns] * 1.5, '#ff8fa3');
+          this.ring(mx, my, RADII[ns] * 0.5, RADII[ns] * 1.9, '#ffd94d');
+        } else {
+          this.ring(mx, my, RADII[ns] * 0.4, RADII[ns] * 1.7, this.fruitColor(ns));
+        }
         // Hit-stop for big evolutions; physics freezes, visuals keep flying.
         const hs = hitStopMs(ns);
         if (hs > 0) {
@@ -413,8 +453,12 @@ export class Game {
         }
         // Combo popup: bigger, rainbow-bouncing with the chain count.
         // Long chain labels are capped so they fit the board width.
+        // During FEVER TIME! the popup turns gold with a FEVER tag.
         const label = comboLabel(combo);
-        if (label) {
+        if (feverLive) {
+          const cap = Math.min(19 + ns + Math.min(combo, 5) * 3, 28);
+          this.addText(mx, my - 26, label || `FEVER +${pts}`, cap, Math.max(combo, 2), '#b87700');
+        } else if (label) {
           const cap = Math.min(17 + ns + Math.min(combo, 5) * 3, 26);
           this.addText(mx, my - 26, label, cap, combo, this.comboColor(combo));
         } else {
@@ -463,6 +507,73 @@ export class Game {
       this.lastMergeAt !== null &&
       now - this.lastMergeAt <= COMBO_WINDOW_MS
     );
+  }
+
+  /** Timed FEVER TIME! window (12s base, extendable to 16s). */
+  isFeverTimeActive(now: number): boolean {
+    return this.fever.active && now < this.fever.endsAt;
+  }
+
+  /** Gauge percent for the UI (drains with the remaining time). */
+  feverGaugePct(now: number): number {
+    if (this.fever.active) {
+      const remain = feverRemainMs(this.fever, now);
+      return Math.min(100, Math.max(0, (remain / FEVER_DURATION_MS) * 100));
+    }
+    return this.fever.gauge;
+  }
+
+  /** True in the final 3s blink window. */
+  isFeverBlinkingNow(now: number): boolean {
+    return isFeverBlinking(this.fever, now);
+  }
+
+  /** Danger-line pinch (drives the fever BGM track). */
+  isPinchActive(): boolean {
+    return this.overflowMs > 0 && !this.gameOver;
+  }
+
+  private startFever(now: number): void {
+    if (this.fever.active) return;
+    this.fever.active = true;
+    this.fever.startedAt = now;
+    this.fever.endsAt = now + FEVER_DURATION_MS;
+    this.fever.score = 0;
+    this.fever.gauge = 100;
+    this.spawnAmbient();
+    this.confettiStorm(70);
+    this.sound.feverStart();
+    this.cb.onFeverStart();
+  }
+
+  private endFever(): void {
+    if (!this.fever.active) return;
+    const total = this.fever.score;
+    this.fever = resetFever();
+    this.sound.feverFinish();
+    this.cb.onFeverEnd(total);
+  }
+
+  private spawnAmbient(): void {
+    if (this.ambient.length > 0) return;
+    const kinds: Array<'dot' | 'star' | 'heart'> = ['dot', 'star', 'heart'];
+    for (let i = 0; i < 30; i++) {
+      this.ambient.push({
+        x: WALL + Math.random() * (WORLD_W - WALL * 2),
+        y: Math.random() * WORLD_H,
+        vy: 0.3 + Math.random() * 0.7,
+        kind: kinds[i % 3],
+        phase: Math.random() * Math.PI * 2,
+      });
+    }
+  }
+
+  /**
+   * Test hook (Playwright verification only, no UI): fire FEVER TIME!
+   * immediately. Normal play triggers fever through gauge/chain rules.
+   */
+  debugStartFever(now: number = performance.now()): void {
+    this.startFever(now);
   }
 
   private popNeighbors(x: number, y: number, strength: number): void {
@@ -598,6 +709,21 @@ export class Game {
     Matter.Engine.update(this.engine, dtMs);
     this.resolveMerges(now);
     this.updateDanger(dtMs, now);
+    // FEVER TIME! expiry -> FEVER FINISH banner + BGM back to normal.
+    if (this.fever.active && now >= this.fever.endsAt) this.endFever();
+    // Festival blend eases toward the fever window.
+    const target = this.isFeverTimeActive(now) ? 1 : 0;
+    this.feverBlend += (target - this.feverBlend) * 0.045;
+    if (Math.abs(target - this.feverBlend) < 0.005) this.feverBlend = target;
+    // Ambient festival grains drift upward and wrap.
+    for (const a of this.ambient) {
+      a.y -= a.vy;
+      a.phase += 0.02;
+      if (a.y < -8) {
+        a.y = WORLD_H + 8;
+        a.x = WALL + Math.random() * (WORLD_W - WALL * 2);
+      }
+    }
   }
 
   /** Particles, rings and texts keep moving even during hit-stop. */
@@ -705,13 +831,38 @@ export class Game {
     ctx.closePath();
   }
 
-  private drawBackground(ctx: CanvasRenderingContext2D): void {
+  private drawBackground(ctx: CanvasRenderingContext2D, now: number): void {
     // Warm cream base.
     const bg = ctx.createLinearGradient(0, 0, 0, WORLD_H);
     bg.addColorStop(0, '#fdf3d8');
     bg.addColorStop(1, '#f7e3b0');
     ctx.fillStyle = bg;
     ctx.fillRect(WALL, 0, WORLD_W - WALL * 2, WORLD_H);
+    // Festival overlay: pastel rainbow / honey gold (blends in fever).
+    if (this.feverBlend > 0.01) {
+      const pastel = ctx.createLinearGradient(0, 0, WORLD_W, WORLD_H);
+      pastel.addColorStop(0, 'rgba(255,207,230,0.85)');
+      pastel.addColorStop(0.3, 'rgba(255,233,168,0.85)');
+      pastel.addColorStop(0.55, 'rgba(201,240,255,0.85)');
+      pastel.addColorStop(0.8, 'rgba(220,255,214,0.85)');
+      pastel.addColorStop(1, 'rgba(255,221,190,0.85)');
+      ctx.save();
+      ctx.globalAlpha = this.feverBlend * 0.6;
+      ctx.fillStyle = pastel;
+      ctx.fillRect(WALL, 0, WORLD_W - WALL * 2, WORLD_H);
+      // Floating sparkle dots that twinkle with the tempo.
+      ctx.fillStyle = '#fff6d6';
+      for (let i = 0; i < 40; i++) {
+        const sx = WALL + ((i * 97) % (WORLD_W - WALL * 2));
+        const sy = (i * 173 + now / 60) % WORLD_H;
+        const tw = 0.4 + 0.6 * Math.abs(Math.sin(now / 700 + i));
+        ctx.globalAlpha = this.feverBlend * 0.55 * tw;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 2 + (i % 3), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
     // Soft polka dots.
     ctx.save();
     ctx.fillStyle = 'rgba(232,213,168,0.35)';
@@ -730,19 +881,29 @@ export class Game {
     }
     ctx.restore();
     // Garland across the top (tasteful, small triangles + leaves).
+    // In fever it twinkles and sways gently to the tempo.
     ctx.save();
     const garlandY = 10;
     const cols = ['#ff9aa8', '#ffd94d', '#8fd0ff', '#9ae6a0', '#ffc46b'];
+    const festT = this.feverBlend > 0.5 ? Math.abs(Math.sin(now / 340)) : 0;
     for (let i = 0; i < 11; i++) {
       const gx = WALL + 18 + i * ((WORLD_W - WALL * 2 - 36) / 10);
+      ctx.save();
+      ctx.translate(gx, garlandY);
+      if (this.feverBlend > 0.5) {
+        ctx.rotate(Math.sin(now / 420 + i * 0.7) * 0.28);
+        ctx.globalAlpha = 0.65 + 0.35 * festT;
+      }
       ctx.fillStyle = cols[i % cols.length];
       ctx.beginPath();
-      ctx.moveTo(gx - 8, garlandY);
-      ctx.lineTo(gx + 8, garlandY);
-      ctx.lineTo(gx, garlandY + 16);
+      ctx.moveTo(-8, 0);
+      ctx.lineTo(8, 0);
+      ctx.lineTo(0, 16);
       ctx.closePath();
       ctx.fill();
+      ctx.restore();
     }
+    ctx.globalAlpha = 1;
     ctx.strokeStyle = 'rgba(124,79,40,0.5)';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
@@ -900,9 +1061,43 @@ export class Game {
       );
     }
 
-    const fever = this.isFeverActive(now);
-    this.drawBackground(ctx);
+    const fever = this.isFeverActive(now) || this.isFeverTimeActive(now);
+    const feverTime = this.isFeverTimeActive(now);
+    this.drawBackground(ctx, now);
     this.drawBox(ctx, fever, now);
+    // Ambient festival particles (light grains / mini stars / hearts).
+    if (this.feverBlend > 0.02) {
+      for (const a of this.ambient) {
+        const ax = a.x + Math.sin(a.phase) * 14;
+        ctx.save();
+        ctx.globalAlpha = this.feverBlend * 0.75;
+        ctx.fillStyle = a.kind === 'heart' ? '#ff8fa3' : '#ffd94d';
+        if (a.kind === 'dot') {
+          ctx.beginPath();
+          ctx.arc(ax, a.y, 3, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          const w = 6;
+          ctx.translate(ax, a.y);
+          if (a.kind === 'star') {
+            ctx.beginPath();
+            ctx.moveTo(0, -w);
+            ctx.quadraticCurveTo(0, 0, w, 0);
+            ctx.quadraticCurveTo(0, 0, 0, w);
+            ctx.quadraticCurveTo(0, 0, -w, 0);
+            ctx.quadraticCurveTo(0, 0, 0, -w);
+            ctx.fill();
+          } else {
+            ctx.beginPath();
+            ctx.moveTo(0, w * 0.8);
+            ctx.bezierCurveTo(-w * 1.2, 0, -w * 0.6, -w, 0, -w * 0.35);
+            ctx.bezierCurveTo(w * 0.6, -w, w * 1.2, 0, 0, w * 0.8);
+            ctx.fill();
+          }
+        }
+        ctx.restore();
+      }
+    }
 
     // Sunburst halos behind big births.
     for (const s of this.sunbursts) this.drawSunburst(ctx, s, now);
@@ -1099,6 +1294,8 @@ export class Game {
         breath: (now % 2400) / 2400,
         gazeX,
         excited: this.anyFalling(),
+        fever: feverTime,
+        dance: (now % 1000) / 1000,
       });
       ctx.restore();
     }

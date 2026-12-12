@@ -6,6 +6,7 @@ import {
   verifyCredentials,
 } from './auth';
 import { Game, WORLD_W } from './game';
+import { BgmManager, resolveBgmState } from './bgm';
 import { FRUIT_NAMES, isNewRecord, nextInputType, rankFor } from './game-logic';
 import { renderFruitPreview } from './fruits';
 import { SoundEngine } from './sound';
@@ -27,7 +28,8 @@ const bestEl = document.getElementById('best')!;
 const bestCard = document.getElementById('best-card')!;
 const nextCanvas = document.getElementById('next-canvas') as HTMLCanvasElement;
 const nextName = document.getElementById('next-name')!;
-const muteBtn = document.getElementById('mute-btn') as HTMLButtonElement;
+const bgmBtn = document.getElementById('bgm-btn') as HTMLButtonElement;
+const seBtn = document.getElementById('se-btn') as HTMLButtonElement;
 const restartBtn = document.getElementById('restart-btn') as HTMLButtonElement;
 const logoutBtn = document.getElementById('logout-btn') as HTMLButtonElement;
 const chartRow = document.getElementById('chart-row')!;
@@ -49,7 +51,8 @@ const mBestEl = document.getElementById('m-best')!;
 const mNextCanvas = document.getElementById(
   'm-next-canvas',
 ) as HTMLCanvasElement;
-const mMuteBtn = document.getElementById('m-mute-btn') as HTMLButtonElement;
+const mBgmBtn = document.getElementById('m-bgm-btn') as HTMLButtonElement;
+const mSeBtn = document.getElementById('m-se-btn') as HTMLButtonElement;
 const mRestartBtn = document.getElementById(
   'm-restart-btn',
 ) as HTMLButtonElement;
@@ -58,10 +61,23 @@ const mLogoutBtn = document.getElementById(
 ) as HTMLButtonElement;
 const mChartRow = document.getElementById('m-chart-row')!;
 
+const feverFill = document.getElementById('fever-fill')!;
+const feverPct = document.getElementById('fever-pct')!;
+const feverGauge = document.getElementById('fever-gauge')!;
+const feverCard = document.getElementById('fever-card')!;
+const mFeverFill = document.getElementById('m-fever-fill')!;
+const mFeverGauge = document.getElementById('m-fever-gauge')!;
+const feverBanner = document.getElementById('fever-banner')!;
+const feverFinishBanner = document.getElementById('fever-finish-banner')!;
+
 const sound = new SoundEngine();
+const bgm = new BgmManager();
+void bgm.loadConfig();
 let game: Game | null = null;
 let dragging = false;
 let sessionBest = 0;
+let feverBannerTimer = 0;
+let feverFinishTimer = 0;
 
 function readBest(): number {
   try {
@@ -123,9 +139,45 @@ function refreshNext(): void {
 }
 
 function updateMuteLabel(): void {
-  const label = sound.muted ? '音 OFF' : '音 ON';
-  muteBtn.textContent = label;
-  mMuteBtn.textContent = label;
+  const bgmLabel = bgm.isMuted ? 'BGM OFF' : 'BGM ON';
+  const seLabel = sound.seMuted ? 'SE OFF' : 'SE ON';
+  bgmBtn.textContent = bgmLabel;
+  mBgmBtn.textContent = bgmLabel;
+  seBtn.textContent = seLabel;
+  mSeBtn.textContent = seLabel;
+  for (const b of [bgmBtn, mBgmBtn]) b.classList.toggle('off', bgm.isMuted);
+  for (const b of [seBtn, mSeBtn]) b.classList.toggle('off', sound.seMuted);
+}
+
+function hideFeverBanners(): void {
+  feverBanner.hidden = true;
+  feverFinishBanner.hidden = true;
+  window.clearTimeout(feverBannerTimer);
+  window.clearTimeout(feverFinishTimer);
+}
+
+function showFeverStart(): void {
+  feverFinishBanner.hidden = true;
+  feverBanner.hidden = false;
+  feverBanner.classList.remove('pop');
+  void feverBanner.offsetWidth;
+  feverBanner.classList.add('pop');
+  document.body.classList.add('fever-active');
+  window.clearTimeout(feverBannerTimer);
+  feverBannerTimer = window.setTimeout(() => {
+    feverBanner.hidden = true;
+  }, 2600);
+}
+
+function showFeverFinish(total: number): void {
+  feverBanner.hidden = true;
+  feverFinishBanner.textContent = `FEVER FINISH! +${total}`;
+  feverFinishBanner.hidden = false;
+  document.body.classList.remove('fever-active');
+  window.clearTimeout(feverFinishTimer);
+  feverFinishTimer = window.setTimeout(() => {
+    feverFinishBanner.hidden = true;
+  }, 2400);
 }
 
 function applyScore(s: number): void {
@@ -144,6 +196,8 @@ function restartRun(): void {
   if (!game) return;
   overlay.hidden = true;
   game.reset();
+  hideFeverBanners();
+  document.body.classList.remove('fever-active');
   sessionBest = readBest();
   bestCard.classList.remove('new-record');
   scoreEl.textContent = '0';
@@ -156,6 +210,9 @@ function restartRun(): void {
 function startGame(): void {
   loginScreen.hidden = true;
   gameScreen.hidden = false;
+  bgm.unlock();
+  hideFeverBanners();
+  document.body.classList.remove('fever-active');
   buildChartInto(chartRow, true);
   buildChartInto(mChartRow, false);
   // Watermelon emblem for the left panel.
@@ -179,6 +236,8 @@ function startGame(): void {
     onCelebration: (text) => {
       showBanner(text);
     },
+    onFeverStart: showFeverStart,
+    onFeverEnd: showFeverFinish,
     onGameOver: (r) => {
       const best = sessionBest;
       const isRecord = isNewRecord(r.score, best);
@@ -211,6 +270,9 @@ function backToLogin(): void {
     game = null;
   }
   clearSession();
+  hideFeverBanners();
+  document.body.classList.remove('fever-active');
+  bgm.setState('stopped');
   gameScreen.hidden = true;
   loginScreen.hidden = false;
   loginError.hidden = true;
@@ -223,6 +285,7 @@ function backToLogin(): void {
 loginForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   sound.unlock();
+  bgm.unlock();
   const ok = await verifyCredentials(loginId.value, loginPw.value);
   if (ok) {
     loginError.hidden = true;
@@ -255,14 +318,24 @@ mLogoutBtn.addEventListener('click', () => {
   backToLogin();
 });
 
-muteBtn.addEventListener('click', () => {
-  sound.unlock();
-  sound.toggleMute();
+bgmBtn.addEventListener('click', () => {
+  bgm.unlock();
+  bgm.toggleMute();
   updateMuteLabel();
 });
-mMuteBtn.addEventListener('click', () => {
+mBgmBtn.addEventListener('click', () => {
+  bgm.unlock();
+  bgm.toggleMute();
+  updateMuteLabel();
+});
+seBtn.addEventListener('click', () => {
   sound.unlock();
-  sound.toggleMute();
+  sound.toggleSeMute();
+  updateMuteLabel();
+});
+mSeBtn.addEventListener('click', () => {
+  sound.unlock();
+  sound.toggleSeMute();
   updateMuteLabel();
 });
 
@@ -289,6 +362,7 @@ canvas.addEventListener('pointermove', (e) => {
 canvas.addEventListener('pointerdown', (e) => {
   if (!game) return;
   sound.unlock();
+  bgm.unlock();
   dragging = true;
   game.setPointerX(game.toWorldX(e.clientX));
   canvas.setPointerCapture(e.pointerId);
@@ -333,7 +407,49 @@ window.addEventListener('resize', () => {
 });
 
 // First-gesture unlock for AudioContext.
-window.addEventListener('pointerdown', () => sound.unlock(), { once: true });
+window.addEventListener('pointerdown', () => {
+  sound.unlock();
+  bgm.unlock();
+}, { once: true });
+
+// Background auto-pause + foreground resume.
+document.addEventListener('visibilitychange', () => {
+  bgm.setVisible(!document.hidden);
+});
+window.addEventListener('pagehide', () => bgm.setVisible(false));
+
+// Continuous sync: fever gauge DOM + BGM track selection.
+function setGaugeDom(
+  fill: HTMLElement,
+  gauge: HTMLElement,
+  pct: number,
+): void {
+  fill.style.width = `${pct}%`;
+  gauge.setAttribute('aria-valuenow', String(pct));
+}
+
+function tickUi(): void {
+  if (game && !gameScreen.hidden) {
+    const now = performance.now();
+    const pct = Math.round(game.feverGaugePct(now));
+    setGaugeDom(feverFill, feverGauge, pct);
+    setGaugeDom(mFeverFill, mFeverGauge, pct);
+    feverPct.textContent = `${pct}%`;
+    const live = game.isFeverTimeActive(now);
+    feverCard.classList.toggle('live', live);
+    feverCard.classList.toggle('blinking', game.isFeverBlinkingNow(now));
+    bgm.setState(resolveBgmState({
+      authenticated: true,
+      gameOver: game.gameOver,
+      feverActive: live,
+      pinchActive: game.isPinchActive(),
+    }));
+  } else if (gameScreen.hidden) {
+    bgm.setState('stopped');
+  }
+  requestAnimationFrame(tickUi);
+}
+requestAnimationFrame(tickUi);
 
 // Login decorations: floating fruits + card emblems.
 (function decorateLogin(): void {
@@ -385,9 +501,10 @@ if ('serviceWorker' in navigator) {
   });
 }
 
-// Test hook for automated browser verification (read-only handle).
-(window as unknown as { __suika: () => { game: Game | null } }).__suika =
-  () => ({ game });
+// Test hooks for automated browser verification (no UI).
+(window as unknown as {
+  __suika: () => { game: Game | null; bgm: BgmManager };
+}).__suika = () => ({ game, bgm });
 
 updateMuteLabel();
 if (isAuthenticated()) {

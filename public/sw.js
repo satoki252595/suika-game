@@ -7,12 +7,13 @@
 // auto-update registerType behavior is preserved.
 
 const CACHE = 'suika-v2';
-const VERSION = 'v13';
+const VERSION = 'v14';
 const SHELL = [
   './',
   './index.html',
   './manifest.webmanifest',
   './sw.js',
+  './audio/tracks.json',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',

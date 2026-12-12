@@ -94,13 +94,21 @@
             <span class="stat-label">ベスト</span>
             <span id="best" class="stat-value">0</span>
           </div>
+          <div class="stat-card fever-card" id="fever-card">
+            <span class="stat-label">フィーバー</span>
+            <div class="fever-gauge" id="fever-gauge" role="meter" aria-label="フィーバーゲージ" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+              <div class="fever-fill" id="fever-fill"></div>
+            </div>
+            <span id="fever-pct" class="fever-pct">0%</span>
+          </div>
           <p class="guide">
             ドラッグで位置合わせ、離して落下<br />
             キーボード: ← → で移動、Spaceで落下
           </p>
           <div class="panel-actions">
             <button id="restart-btn" class="btn small" type="button">やり直す</button>
-            <button id="mute-btn" class="btn small" type="button">音 ON</button>
+            <button id="bgm-btn" class="btn small" type="button">BGM ON</button>
+            <button id="se-btn" class="btn small" type="button">SE ON</button>
             <button id="logout-btn" class="btn small" type="button">ログアウト</button>
           </div>
         </aside>
@@ -109,6 +117,8 @@
           <div class="board-wrap">
             <canvas id="game-canvas" width="480" height="720"></canvas>
             <div id="celebration-banner" class="celebration-banner" hidden></div>
+            <div id="fever-banner" class="fever-banner" hidden>✨ FEVER TIME!! ×1.5 ✨</div>
+            <div id="fever-finish-banner" class="fever-finish-banner" hidden>FEVER FINISH! +0</div>
             <div id="result-overlay" class="overlay" hidden>
               <div class="result-card">
                 <h2>ゲームオーバー</h2>
@@ -141,9 +151,16 @@
               <span class="hud-label">NEXT</span>
               <canvas id="m-next-canvas" width="36" height="36"></canvas>
             </div>
+            <div class="mh-group mh-fever">
+              <span class="hud-label">フィーバー</span>
+              <div class="fever-gauge small" id="m-fever-gauge" role="meter" aria-label="フィーバーゲージ" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                <div class="fever-fill" id="m-fever-fill"></div>
+              </div>
+            </div>
             <div class="mh-actions">
               <button id="m-restart-btn" class="btn small" type="button">やり直す</button>
-              <button id="m-mute-btn" class="btn small" type="button">音 ON</button>
+              <button id="m-bgm-btn" class="btn small" type="button">BGM ON</button>
+              <button id="m-se-btn" class="btn small" type="button">SE ON</button>
               <button id="m-logout-btn" class="btn small" type="button">ログアウト</button>
             </div>
           </div>

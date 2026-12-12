@@ -551,6 +551,10 @@ export interface MascotState {
   gazeX: number;
   /** Excited while a fruit is falling. */
   excited: boolean;
+  /** FEVER TIME! transformation: crown + star eyes + dance. */
+  fever?: boolean;
+  /** Dance phase 0..1 (fever only; drives the bounce). */
+  dance?: number;
 }
 
 /**
@@ -564,9 +568,15 @@ export function drawCloudMascot(
 ): void {
   const w = r * 1.7;
   const h = r * 0.72;
-  const bob = Math.sin(s.breath * Math.PI * 2) * r * 0.06;
+  const fever = s.fever === true;
+  const dance = fever ? (s.dance ?? 0) : 0;
+  // Fever dance: bouncy puyo-puyo sway (two hops per cycle).
+  const bob = fever
+    ? -Math.abs(Math.sin(dance * Math.PI * 4)) * r * 0.22 + Math.sin(s.breath * Math.PI * 2) * r * 0.03
+    : Math.sin(s.breath * Math.PI * 2) * r * 0.06;
   ctx.save();
   ctx.translate(0, bob);
+  ctx.rotate(fever ? Math.sin(dance * Math.PI * 2) * 0.16 : 0);
   // Soft drop shadow.
   ctx.save();
   ctx.fillStyle = 'rgba(124,79,40,0.12)';
@@ -613,7 +623,37 @@ export function drawCloudMascot(
   ctx.lineWidth = Math.max(1.4, r * 0.05);
   ctx.strokeStyle = '#3a2a22';
   ctx.fillStyle = '#3a2a22';
-  if (s.squeezed) {
+  if (fever && !s.squeezed) {
+    // Star-sparkle eyes while fever dances.
+    for (const side of [-1, 1]) {
+      const gx = side * ex + s.gazeX * eyeR * 0.5;
+      ctx.fillStyle = '#e8a400';
+      ctx.save();
+      ctx.translate(gx, ey);
+      ctx.scale(1, 1);
+      ctx.beginPath();
+      ctx.moveTo(0, -eyeR * 1.5);
+      ctx.quadraticCurveTo(0, 0, eyeR * 1.5, 0);
+      ctx.quadraticCurveTo(0, 0, 0, eyeR * 1.5);
+      ctx.quadraticCurveTo(0, 0, -eyeR * 1.5, 0);
+      ctx.quadraticCurveTo(0, 0, 0, -eyeR * 1.5);
+      ctx.fill();
+      ctx.fillStyle = '#fff6d6';
+      ctx.beginPath();
+      ctx.arc(eyeR * 0.35, -eyeR * 0.45, eyeR * 0.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      ctx.fillStyle = '#3a2a22';
+    }
+    // Open happy mouth.
+    ctx.beginPath();
+    ctx.arc(0, h * 0.22, w * 0.09, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ff8fa3';
+    ctx.beginPath();
+    ctx.arc(0, h * 0.24, w * 0.05, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (s.squeezed) {
     // `> ◡ <` squeezed grin.
     for (const side of [-1, 1]) {
       ctx.beginPath();
@@ -671,6 +711,67 @@ export function drawCloudMascot(
     ctx.fill();
     ctx.stroke();
   }
+
+  if (fever) {
+    // Golden mini crown + orbiting sparkles.
+    const crownY = -h * 0.62;
+    ctx.save();
+    ctx.translate(0, crownY);
+    ctx.rotate(Math.sin(dance * Math.PI * 2) * 0.12);
+    const cw = w * 0.42;
+    const chh = h * 0.42;
+    const grad = ctx.createLinearGradient(0, -chh, 0, chh);
+    grad.addColorStop(0, '#ffe9a8');
+    grad.addColorStop(0.55, '#f5b301');
+    grad.addColorStop(1, '#d48806');
+    ctx.fillStyle = grad;
+    ctx.strokeStyle = '#a86a00';
+    ctx.lineWidth = Math.max(1.2, r * 0.04);
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-cw, chh);
+    ctx.lineTo(-cw, -chh * 0.4);
+    ctx.lineTo(-cw * 0.45, chh * 0.1);
+    ctx.lineTo(0, -chh);
+    ctx.lineTo(cw * 0.45, chh * 0.1);
+    ctx.lineTo(cw, -chh * 0.4);
+    ctx.lineTo(cw, chh);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // Crown jewels.
+    ctx.fillStyle = '#ff5e8a';
+    ctx.beginPath();
+    ctx.arc(0, chh * 0.35, Math.max(1.5, r * 0.06), 0, Math.PI * 2);
+    ctx.fill();
+    for (const side of [-1, 1]) {
+      ctx.fillStyle = '#5ec8ff';
+      ctx.beginPath();
+      ctx.arc(side * cw * 0.55, chh * 0.35, Math.max(1.2, r * 0.05), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+    // Orbiting sparkle stars.
+    ctx.fillStyle = '#ffd94d';
+    for (let i = 0; i < 5; i++) {
+      const a = dance * Math.PI * 2 + (i / 5) * Math.PI * 2;
+      const ox = Math.cos(a) * w * 0.95;
+      const oy = crownY + Math.sin(a) * h * 0.9;
+      const tw = 1 + Math.sin(dance * Math.PI * 8 + i) * 0.4;
+      ctx.save();
+      ctx.translate(ox, oy);
+      ctx.scale(tw, tw);
+      ctx.beginPath();
+      ctx.moveTo(0, -5);
+      ctx.quadraticCurveTo(0, 0, 5, 0);
+      ctx.quadraticCurveTo(0, 0, 0, 5);
+      ctx.quadraticCurveTo(0, 0, -5, 0);
+      ctx.quadraticCurveTo(0, 0, 0, -5);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
   ctx.restore();
 }
 

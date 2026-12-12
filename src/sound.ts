@@ -1,7 +1,8 @@
-// Procedural Web Audio sounds. No audio files are used; every effect
-// is synthesized with oscillators and gain envelopes.
+// Procedural Web Audio sound effects (SE only; BGM lives in bgm.ts).
+// No audio files are used; every effect is synthesized with
+// oscillators and gain envelopes.
 
-const MUTE_KEY = 'suika.muted';
+import { LEGACY_MUTE_KEY, SE_MUTE_KEY } from './bgm';
 
 // Pentatonic ladder for merges: higher stage / combo = higher note.
 const PENTA = [
@@ -12,14 +13,32 @@ const PENTA = [
 export class SoundEngine {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
-  muted = false;
+  /** SE mute flag (BGM has its own flag in BgmManager). */
+  seMuted = false;
 
   constructor() {
     try {
-      this.muted = localStorage.getItem(MUTE_KEY) === '1';
+      const se = localStorage.getItem(SE_MUTE_KEY);
+      if (se !== null) {
+        this.seMuted = se === '1';
+      } else if (localStorage.getItem(LEGACY_MUTE_KEY) === '1') {
+        // Migrate the old single-mute flag to the SE flag (one-way).
+        this.seMuted = true;
+        localStorage.setItem(SE_MUTE_KEY, '1');
+      }
     } catch {
-      this.muted = false;
+      this.seMuted = false;
     }
+  }
+
+  /** Legacy alias kept for existing call sites. */
+  get muted(): boolean {
+    return this.seMuted;
+  }
+
+  /** Shared context for the BGM engine (null before unlock). */
+  getContext(): AudioContext | null {
+    return this.ctx;
   }
 
   /** Create/resume the context. Must be called from a user gesture. */
@@ -32,7 +51,7 @@ export class SoundEngine {
       if (!AC) return;
       this.ctx = new AC();
       this.master = this.ctx.createGain();
-      this.master.gain.value = 0.5;
+      this.master.gain.value = 0.8;
       this.master.connect(this.ctx.destination);
     }
     if (this.ctx.state === 'suspended') {
@@ -40,14 +59,23 @@ export class SoundEngine {
     }
   }
 
-  toggleMute(): boolean {
-    this.muted = !this.muted;
+  setSeMuted(m: boolean): void {
+    this.seMuted = m;
     try {
-      localStorage.setItem(MUTE_KEY, this.muted ? '1' : '0');
+      localStorage.setItem(SE_MUTE_KEY, m ? '1' : '0');
     } catch {
       /* storage unavailable */
     }
-    return this.muted;
+  }
+
+  toggleSeMute(): boolean {
+    this.setSeMuted(!this.seMuted);
+    return this.seMuted;
+  }
+
+  /** Legacy alias: toggles the SE flag (BGM stays untouched). */
+  toggleMute(): boolean {
+    return this.toggleSeMute();
   }
 
   private tone(
@@ -57,7 +85,7 @@ export class SoundEngine {
     vol: number,
     when = 0,
   ): void {
-    if (this.muted || !this.ctx || !this.master) return;
+    if (this.seMuted || !this.ctx || !this.master) return;
     const t0 = this.ctx.currentTime + when;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
@@ -80,7 +108,7 @@ export class SoundEngine {
     vol: number,
     when = 0,
   ): void {
-    if (this.muted || !this.ctx || !this.master) return;
+    if (this.seMuted || !this.ctx || !this.master) return;
     const t0 = this.ctx.currentTime + when;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
@@ -145,6 +173,20 @@ export class SoundEngine {
     this.chord([1046.5, 1318.51, 1567.98], 0.7, 'triangle', 0.3);
     this.chord([659.25, 783.99, 1046.5, 1318.51], 0.9, 'sine', 0.35);
     this.tone(261.63, 0.9, 'triangle', 0.3, 0.1);
+  }
+
+  /** Sparkling rising fanfare when FEVER TIME! starts. */
+  feverStart(): void {
+    this.chirp(660, 1980, 0.35, 'sine', 0.4);
+    this.chord([523.25, 659.25, 783.99, 1046.5, 1318.51], 0.5, 'sine', 0.35);
+    this.tone(2093, 0.4, 'sine', 0.25, 0.28);
+    this.tone(2637, 0.35, 'sine', 0.2, 0.36);
+  }
+
+  /** Short happy jingle when FEVER TIME! finishes. */
+  feverFinish(): void {
+    this.chord([783.99, 1046.5, 1318.51], 0.4, 'sine', 0.35);
+    this.tone(1567.98, 0.5, 'triangle', 0.3, 0.18);
   }
 
   tick(): void {

@@ -708,3 +708,132 @@ body {
     display: none;
   }
 }
+
+/* ---------- Fever gauge (candy rainbow) ---------- */
+.fever-card {
+  gap: 8px;
+}
+
+.fever-gauge {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 16px;
+  border-radius: 999px;
+  border: 2px solid var(--line);
+  background: #fff;
+  overflow: hidden;
+  position: relative;
+}
+
+.fever-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #ff9aa8, #ffd94d, #9ae6a0, #8fd0ff, #c79bf2);
+  background-size: 200% 100%;
+  transition: width 0.25s ease-out;
+  box-shadow: 0 0 8px rgba(245, 179, 1, 0.6);
+}
+
+.fever-gauge.small {
+  flex: 1 1 90px;
+  height: 14px;
+}
+
+.mh-fever {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+.fever-pct {
+  font-weight: bold;
+  font-size: 0.95rem;
+  color: var(--accent-dark);
+  min-width: 3.4em;
+  text-align: right;
+}
+
+/* FEVER TIME! live: glowing gauge + fast rainbow shimmer. */
+.fever-card.live {
+  border-color: var(--gold);
+  background: linear-gradient(135deg, #fff6d6, #ffedb0);
+  box-shadow: 0 3px 0 var(--gold), 0 6px 14px rgba(245, 179, 1, 0.35);
+}
+
+.fever-card.live .fever-fill {
+  animation: fever-shimmer 0.9s linear infinite;
+}
+
+/* Last 3 seconds: urgent blink (last sprint). */
+.fever-card.blinking .fever-fill {
+  animation: fever-blink 0.32s steps(2, jump-none) infinite;
+}
+
+@keyframes fever-shimmer {
+  0% { background-position: 0% 50%; }
+  100% { background-position: 200% 50%; }
+}
+
+@keyframes fever-blink {
+  0%, 100% { filter: brightness(1); }
+  50% { filter: brightness(1.65); }
+}
+
+/* ---------- FEVER ribbon banner (non-blocking) ---------- */
+.fever-banner {
+  position: absolute;
+  left: 50%;
+  top: 34%;
+  transform: translateX(-50%);
+  z-index: 6;
+  pointer-events: none;
+  font-weight: 900;
+  font-size: clamp(1.05rem, 4.6vw, 1.5rem);
+  letter-spacing: 0.04em;
+  color: #fff;
+  padding: 10px 22px;
+  border-radius: 999px;
+  border: 3px solid #fff;
+  text-shadow: 0 2px 0 rgba(124, 79, 40, 0.35);
+  background: linear-gradient(90deg, #ff8fa3, #ffd94d, #9ae6a0, #8fd0ff, #c79bf2);
+  background-size: 300% 100%;
+  animation: fever-shimmer 2.2s linear infinite, ribbon-pop 0.5s ease-out;
+  box-shadow: 0 10px 26px rgba(124, 79, 40, 0.35);
+  white-space: nowrap;
+}
+
+@keyframes ribbon-pop {
+  0% { transform: translateX(-50%) scale(0.3) rotate(-3deg); }
+  60% { transform: translateX(-50%) scale(1.12) rotate(1deg); }
+  100% { transform: translateX(-50%) scale(1) rotate(0deg); }
+}
+
+.fever-finish-banner {
+  position: absolute;
+  left: 50%;
+  top: 34%;
+  transform: translateX(-50%);
+  z-index: 6;
+  pointer-events: none;
+  font-weight: 900;
+  font-size: clamp(0.95rem, 4vw, 1.3rem);
+  color: #7c4f28;
+  background: linear-gradient(135deg, #ffe9a8, #ffd94d);
+  border: 3px solid #b87700;
+  padding: 8px 20px;
+  border-radius: 999px;
+  box-shadow: 0 8px 24px rgba(124, 79, 40, 0.35);
+  white-space: nowrap;
+  animation: ribbon-pop 0.45s ease-out;
+}
+
+/* Festival page background while FEVER TIME! runs. */
+body.fever-active {
+  background: linear-gradient(180deg, #ffe3f0, #fff3c4 45%, #d8f4ff 80%);
+}
+
+/* BGM / SE toggle state. */
+.btn.small.off {
+  opacity: 0.55;
+  background: #eee4c8;
+}
