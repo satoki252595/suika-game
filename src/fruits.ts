@@ -93,7 +93,8 @@ function stem(ctx: CanvasRenderingContext2D, r: number, sway = 0.15): void {
 
 function cheeks(ctx: CanvasRenderingContext2D, r: number): void {
   ctx.save();
-  ctx.fillStyle = 'rgba(255,130,130,0.5)';
+  // Bright pastel pink, high opacity so dark fruits (watermelon) stay cute.
+  ctx.fillStyle = 'rgba(255,145,175,0.85)';
   for (const s of [-1, 1]) {
     ctx.beginPath();
     ctx.ellipse(s * r * 0.52, r * 0.22, r * 0.13, r * 0.09, 0, 0, Math.PI * 2);
@@ -598,7 +599,7 @@ export function drawCloudMascot(
   ctx.restore();
 
   // Rosy cheeks.
-  ctx.fillStyle = 'rgba(255,150,150,0.55)';
+  ctx.fillStyle = 'rgba(255,145,175,0.85)';
   for (const side of [-1, 1]) {
     ctx.beginPath();
     ctx.ellipse(side * w * 0.5, h * 0.18, w * 0.14, h * 0.16, 0, 0, Math.PI * 2);
@@ -658,6 +659,17 @@ export function drawCloudMascot(
       ctx.arc(0, h * 0.14, w * 0.12, 0.15 * Math.PI, 0.85 * Math.PI);
       ctx.stroke();
     }
+  }
+
+  // Tiny mitts reaching down to cradle the fruit top (drawn last so
+  // they overlap the held fruit: a guardian-from-above pose).
+  ctx.fillStyle = '#ffffff';
+  ctx.strokeStyle = '#f0dcb0';
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.ellipse(side * w * 0.5, h * 0.72, w * 0.16, h * 0.22, side * 0.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
   }
   ctx.restore();
 }

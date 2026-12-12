@@ -30,7 +30,9 @@ import type { SoundEngine } from './sound';
 export const WORLD_W = 480;
 export const WORLD_H = 720;
 export const DANGER_Y = 150;
-const SPAWN_Y = 72;
+// Dropped a touch lower to make room for the cloud mascot hovering
+// above the held fruit (garland -> mascot -> fruit composition).
+const SPAWN_Y = 96;
 const WALL = 24;
 const STEP_MS = 1000 / 60;
 const MAX_FRAME_MS = 100;
@@ -676,13 +678,14 @@ export class Game {
 
   private squashFor(d: FruitData, now: number): [number, number] {
     if (!d.squashAt) return [1, 1];
-    const t = (now - d.squashAt) / 260;
+    const t = (now - d.squashAt) / 220;
     if (t > 1) {
       d.squashAt = 0;
       return [1, 1];
     }
+    // Clamped to a natural puni range (0.84..1.20), snappy decay.
     const s = Math.sin(t * Math.PI);
-    return [1 + 0.28 * s, 1 - 0.22 * s];
+    return [1 + 0.2 * s, 1 - 0.16 * s];
   }
 
   private roundRect(
@@ -1072,16 +1075,22 @@ export class Game {
       ctx.restore();
     }
 
-    // Cloud mascot + held fruit.
+    // Held fruit first, then the cloud mascot hovering above it with
+    // its little mitts cradling the fruit top (drawn on top).
     if (!this.gameOver) {
       const r = RADII[this.currentStage];
-      const cloudY = SPAWN_Y + r * 0.45;
+      const cloudY = SPAWN_Y - r * 0.95;
       const sinceDrop = now - this.mascotBounceAt;
       const squeezed = sinceDrop >= 0 && sinceDrop < 300;
       const blink = Math.floor((now / 2400) % 3) === 0 && now % 2400 > 2280;
       const gazeRaw = (this.dropX - this.lastGaze) / 60;
       this.lastGaze = this.dropX;
       const gazeX = Math.max(-1, Math.min(1, gazeRaw));
+      ctx.save();
+      ctx.translate(this.dropX, SPAWN_Y);
+      ctx.globalAlpha = 0.95;
+      drawFruit(ctx, this.currentStage, r);
+      ctx.restore();
       ctx.save();
       ctx.translate(this.dropX, cloudY);
       drawCloudMascot(ctx, r, {
@@ -1091,11 +1100,6 @@ export class Game {
         gazeX,
         excited: this.anyFalling(),
       });
-      ctx.restore();
-      ctx.save();
-      ctx.translate(this.dropX, SPAWN_Y);
-      ctx.globalAlpha = 0.95;
-      drawFruit(ctx, this.currentStage, r);
       ctx.restore();
     }
 

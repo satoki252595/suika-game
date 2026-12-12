@@ -72,7 +72,7 @@ ctx.beginPath(); ctx.ellipse(R*0.2, 0, R*0.22, R*0.1, 0, 0, Math.PI*2); ctx.fill
 ctx.restore();
 ctx.fillStyle = 'rgba(255,255,255,0.55)';
 ctx.beginPath(); ctx.ellipse(cx - R*0.35, cy - R*0.42, R*0.2, R*0.11, -0.6, 0, Math.PI*2); ctx.fill();
-ctx.fillStyle = 'rgba(255,130,130,0.55)';
+ctx.fillStyle = 'rgba(255,145,175,0.85)';
 for (const s of [-1, 1]) {
   ctx.beginPath();
   ctx.ellipse(cx + s*R*0.52, cy + R*0.28, R*0.12, R*0.085, 0, 0, Math.PI*2);
